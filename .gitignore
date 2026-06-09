@@ -1,0 +1,14 @@
+# Segredos — NUNCA no git
+.env
+data/
+
+# Dependências
+node_modules/
+
+# Logs
+*.log
+logs/
+
+# Sistema
+.DS_Store
+Thumbs.db

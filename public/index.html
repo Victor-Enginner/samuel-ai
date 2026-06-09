@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Samuel AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <div class="scanlines"></div>
+  <div class="grid-bg"></div>
+
+  <!-- Header -->
+  <header class="header">
+    <div class="header-left">
+      <div class="logo-container">
+        <div class="logo-ring"></div>
+        <div class="logo-core" id="logoCore">S</div>
+      </div>
+      <div class="logo-text-group">
+        <span class="logo-name">SAMUEL<span class="logo-ai">.AI</span></span>
+        <span class="logo-sub">COGNITIVE OS v1.0</span>
+      </div>
+    </div>
+    <div class="header-center">
+      <div class="status-bar">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">INICIALIZANDO</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="stat-chip" id="protocolChip">
+        <span class="stat-label">PROTO</span>
+        <span class="stat-value" id="statProto">HTTP</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">LLM</span>
+        <span class="stat-value">GROQ</span>
+      </div>
+      <button class="icon-btn vm-open-icon" id="vmOpenBtn" title="Modo Voz Imersivo">
+        <svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" width="14" height="14">
+          <circle cx="10" cy="10" r="3.5" fill="currentColor"/>
+          <circle cx="10" cy="10" r="6.5" stroke="currentColor" stroke-width="1" opacity="0.6"/>
+          <circle cx="10" cy="10" r="9"   stroke="currentColor" stroke-width="0.6" stroke-dasharray="2 2" opacity="0.35"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="settingsBtn" title="Configurações">⚙</button>
+    </div>
+  </header>
+
+  <!-- Main -->
+  <main class="main">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-tabs">
+        <button class="sidebar-tab active" data-tab="skills">SKILLS</button>
+        <button class="sidebar-tab" data-tab="memory">MEMÓRIA</button>
+        <button class="sidebar-tab" data-tab="install">INSTALAR</button>
+      </div>
+
+      <!-- Aba SKILLS -->
+      <div class="sidebar-panel active" id="panelSkills">
+        <div id="skillsList" class="skills-list"><div class="skill-item">Carregando...</div></div>
+      </div>
+
+      <!-- Aba MEMÓRIA -->
+      <div class="sidebar-panel" id="panelMemory">
+        <div class="sidebar-panel-header">
+          <span>Fatos aprendidos pelo Samuel</span>
+          <button class="mem-refresh-btn" id="memRefreshBtn" title="Atualizar">↻</button>
+        </div>
+        <div id="memoryList" class="memory-list"><div class="skill-item">Carregando...</div></div>
+      </div>
+
+      <!-- Aba INSTALAR -->
+      <div class="sidebar-panel" id="panelInstall">
+        <div class="install-form">
+          <div class="install-label">// NOVA SKILL PYTHON</div>
+          <input id="installName" class="install-input" type="text" placeholder="nome_da_skill" spellcheck="false" />
+          <textarea id="installCode" class="install-code" rows="12"
+            placeholder="import sys, os&#10;sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))&#10;from _base import ok, err, args_in&#10;&#10;# Seu código aqui&#10;ok('Skill executada!')" spellcheck="false"></textarea>
+          <button class="install-btn" id="installBtn">⚡ INSTALAR SKILL</button>
+          <div id="installStatus" class="install-status"></div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="chat-container">
+      <div id="chatBox" class="chat-box">
+
+        <!-- Welcome -->
+        <div class="welcome-screen" id="welcomeScreen">
+          <div class="welcome-ring-outer">
+            <div class="welcome-ring-inner"><div class="welcome-icon">🧠</div></div>
+          </div>
+          <h2 class="welcome-title">SAMUEL<span class="cy-yellow">.AI</span></h2>
+          <p class="welcome-sub">Assistente cognitivo local • PT-BR • 100% gratuito</p>
+
+          <!-- Alerta HTTPS -->
+          <div class="https-alert" id="httpsAlert" style="display:none">
+            <span class="https-alert-icon">⚠</span>
+            <div>
+              <strong>Para voz funcionar, acesse via HTTPS:</strong><br>
+              <a href="#" id="httpsLink" class="https-link">https://localhost:5443</a>
+              <span class="https-hint">→ Clique em "Avançado" → "Ir para localhost"</span>
+            </div>
+          </div>
+
+          <div class="quick-commands">
+            <button class="quick-btn" onclick="sendQuick('que horas são')">⏰ Horas</button>
+            <button class="quick-btn" onclick="sendQuick('abre o youtube')">▶ YouTube</button>
+            <button class="quick-btn" onclick="sendQuick('abre o claude')">🤖 Claude</button>
+            <button class="quick-btn" onclick="sendQuick('abre o vscode')">💻 VSCode</button>
+            <button class="quick-btn" onclick="sendQuick('uso de cpu e ram')">📊 Sistema</button>
+            <button class="quick-btn" onclick="sendQuick('tira um screenshot')">📷 Print</button>
+            <button class="quick-btn" onclick="sendQuick('aumenta o volume')">🔊 Vol+</button>
+            <button class="quick-btn" onclick="openCalibrator()">🎙 Calibrar Mic</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="voice-bar" id="voiceBar">
+      <div class="voice-wave">
+        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <div class="voice-info">
+        <span class="voice-label" id="voiceLabel">OUVINDO...</span>
+        <span class="voice-transcript" id="voiceTranscript"></span>
+      </div>
+      <button class="voice-cancel" id="voiceCancel">✕</button>
+    </div>
+
+    <div class="input-row">
+      <button class="sidebar-toggle" id="sidebarToggle" title="Skills">⚙</button>
+      <div class="input-box">
+        <div class="input-prefix">&gt;_</div>
+        <textarea id="messageInput"
+          placeholder="Digite ou clique em 🎙 para falar..."
+          rows="1" autocomplete="off" spellcheck="false"></textarea>
+      </div>
+      <button class="mic-btn" id="micBtn" title="Voz via navegador [PT-BR]">🎙</button>
+      <button class="mic-btn whisper-btn" id="whisperBtn" title="Voz local Whisper [offline]">🤫</button>
+      <button class="send-btn" id="sendBtn" title="Enviar [Enter]">⏎</button>
+    </div>
+    <div class="footer-hints">ENTER enviar &nbsp;•&nbsp; SHIFT+ENTER nova linha &nbsp;•&nbsp; 🎙 voz PT-BR</div>
+  </footer>
+
+  <!-- Modal Configurações -->
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal">
+      <div class="modal-header">
+        <span>// CONFIGURAÇÕES</span>
+        <button class="modal-close" id="modalClose">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="modal-label">VOZ DO ASSISTENTE</label>
+        <div class="voice-cards" id="voiceCards">
+
+          <!-- JARVIS -->
+          <div class="voice-card" data-voice="jarvis">
+            <div class="voice-card-header">
+              <span class="voice-card-name">JARVIS</span>
+              <span class="voice-card-badge online">ONLINE</span>
+            </div>
+            <p class="voice-card-desc">Masculino técnico e autoritário — Microsoft Neural</p>
+            <div class="voice-card-footer">
+              <span class="voice-engine-tag">edge-tts</span>
+              <button class="voice-test-btn" data-voice="jarvis" title="Ouvir amostra">&#9654;</button>
+            </div>
+          </div>
+
+          <!-- THALITA -->
+          <div class="voice-card" data-voice="thalita">
+            <div class="voice-card-header">
+              <span class="voice-card-name">THALITA</span>
+              <span class="voice-card-badge online">ONLINE</span>
+            </div>
+            <p class="voice-card-desc">Feminino ultra natural e expressivo — Microsoft Neural</p>
+            <div class="voice-card-footer">
+              <span class="voice-engine-tag">edge-tts</span>
+              <button class="voice-test-btn" data-voice="thalita" title="Ouvir amostra">&#9654;</button>
+            </div>
+          </div>
+
+          <!-- SAMUEL -->
+          <div class="voice-card" data-voice="samuel">
+            <div class="voice-card-header">
+              <span class="voice-card-name">SAMUEL</span>
+              <span class="voice-card-badge offline">OFFLINE</span>
+            </div>
+            <p class="voice-card-desc">Qualidade humana real — XTTS v2 local. Suporta voice cloning.</p>
+            <div class="voice-card-footer">
+              <span class="voice-engine-tag xtts">XTTS v2</span>
+              <button class="voice-test-btn" data-voice="samuel" title="Ouvir amostra">&#9654;</button>
+            </div>
+            <!-- Voice cloning -->
+            <div class="clone-section" id="cloneSection">
+              <div class="clone-status" id="cloneStatus">Sem voz de referencia</div>
+              <label class="clone-upload-btn" for="cloneFileInput" title="Enviar WAV de 6-30s para clonar a voz">
+                Enviar referencia .WAV
+              </label>
+              <input type="file" id="cloneFileInput" accept=".wav,audio/wav" style="display:none">
+            </div>
+          </div>
+
+        </div>
+
+        <label class="modal-label" style="margin-top:14px">FALAR RESPOSTAS</label>
+        <label class="toggle-row">
+          <span class="toggle-label">Voz ativa</span>
+          <input type="checkbox" id="ttsToggle" class="toggle-input" checked>
+          <span class="toggle-slider"></span>
+        </label>
+
+        <label class="modal-label" style="margin-top:14px">TEMA</label>
+        <div class="theme-pills">
+          <button class="theme-pill active" data-theme="cyberpunk">CYBERPUNK</button>
+          <button class="theme-pill" data-theme="matrix">MATRIX</button>
+          <button class="theme-pill" data-theme="blade">BLADE</button>
+        </div>
+
+        <label class="modal-label" style="margin-top:14px">MICROFONE</label>
+        <select id="micDeviceSelect" class="modal-select">
+          <option value="-1">Padrão do sistema</option>
+        </select>
+        <button class="modal-btn" style="margin-top:8px" onclick="openCalibrator()">
+          🎙 Calibrar Microfone
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Calibrador -->
+  <div class="modal-overlay" id="calibratorOverlay">
+    <div class="modal calibrator-modal">
+      <div class="modal-header">
+        <span>// CALIBRADOR DE MICROFONE</span>
+        <button class="modal-close" id="calibratorClose">✕</button>
+      </div>
+      <div class="modal-body" id="calibratorBody">
+
+        <div id="calStep0" class="cal-step active">
+          <div class="cal-title">Vamos calibrar seu microfone</div>
+          <p class="cal-desc">
+            O calibrador vai medir a qualidade do seu microfone.<br>
+            Você pode falar normalmente, bater palmas ou assobiar.
+          </p>
+          <div class="cal-options">
+            <button class="cal-option-btn" onclick="startCalibration('palmas')">
+              <span class="cal-option-icon">👏</span>
+              <span>Bater <strong>2 palmas</strong></span>
+            </button>
+            <button class="cal-option-btn" onclick="startCalibration('fala')">
+              <span class="cal-option-icon">🗣</span>
+              <span>Falar uma <strong>frase</strong></span>
+            </button>
+            <button class="cal-option-btn" onclick="startCalibration('assobio')">
+              <span class="cal-option-icon">😙</span>
+              <span>Dar um <strong>assobio</strong></span>
+            </button>
+          </div>
+        </div>
+
+        <div id="calStep1" class="cal-step">
+          <div class="cal-title" id="calInstrTitle">AGUARDE...</div>
+          <p class="cal-desc" id="calInstrDesc">Preparando...</p>
+
+          <!-- Medidor de volume ao vivo -->
+          <div class="cal-meter-wrap">
+            <div class="cal-meter-label">NÍVEL DE ENTRADA</div>
+            <div class="cal-meter-track">
+              <div class="cal-meter-fill" id="calMeterFill"></div>
+            </div>
+            <div class="cal-meter-value" id="calMeterValue">0 dB</div>
+          </div>
+
+          <!-- Contador regressivo -->
+          <div class="cal-countdown" id="calCountdown">3</div>
+          <div class="cal-phase" id="calPhase">—</div>
+        </div>
+
+        <div id="calStep2" class="cal-step">
+          <div class="cal-result" id="calResult"></div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- Voice Mode Overlay -->
+  <div id="vmOverlay" class="vm-overlay vm-hidden" data-state="idle">
+    <canvas id="vmCanvas" class="vm-canvas"></canvas>
+    <div class="vm-header">
+      <div class="vm-status">
+        <span id="vmDot" class="vm-dot"></span>
+        <span class="vm-title">SAMUEL<span>.AI</span></span>
+        <span id="vmLabel" class="vm-label">AGUARDANDO</span>
+      </div>
+      <button id="vmExitBtn" class="vm-exit-btn" title="Voltar ao chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="vm-center-ui">
+      <div id="vmTranscript" class="vm-transcript">Toque no microfone para começar</div>
+    </div>
+    <div class="vm-controls">
+      <button id="vmMicBtn" class="vm-mic-btn" title="Falar com Samuel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="voice-mode.js"></script>
+</body>
+</html>

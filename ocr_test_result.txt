@@ -1,0 +1,67 @@
+Abrindo arquivo: C:\Users\VICTOR~1\AppData\Local\Temp\tmpp8xpj0xp.bmp
+Exce‡Æo ao chamar "MakeGenericMethod" com "1" argumento(s): "Valor nÆo pode ser nulo.
+Nome do parƒmetro: methodInstantiation"
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:13 caractere:3
++   $g = $m.MakeGenericMethod($op.GetType().GetGenericArguments()[0])
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], MethodInvocationException
+    + FullyQualifiedErrorId : ArgumentNullException
+ 
+NÆo ‚ poss¡vel chamar um m‚todo em uma expressÆo de valor nulo.
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:14 caractere:3
++   $t = $g.Invoke($null, @($op))
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+NÆo ‚ poss¡vel chamar um m‚todo em uma expressÆo de valor nulo.
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:15 caractere:3
++   $t.GetAwaiter().GetResult()
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+Arquivo: 
+NÆo ‚ poss¡vel chamar um m‚todo em uma expressÆo de valor nulo.
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:24 caractere:1
++ $s = Await($f.OpenAsync([Windows.Storage.FileAccessMode]::Read))
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+Stream aberto
+Exce‡Æo ao chamar "CreateAsync" com "1" argumento(s): "Ponteiro inv lido
+Windows.Graphics.Imaging: One or more pointer arguments are null."
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:27 caractere:1
++ $d = Await([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s))
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], MethodInvocationException
+    + FullyQualifiedErrorId : NullReferenceException
+ 
+Decoder: 
+NÆo ‚ poss¡vel chamar um m‚todo em uma expressÆo de valor nulo.
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:30 caractere:1
++ $b = Await($d.GetSoftwareBitmapAsync())
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 
+Bitmap nativo: x fmt=
+Exce‡Æo ao chamar "Convert" com "3" argumento(s): "Referˆncia de objeto nÆo definida para uma instƒncia de um objeto."
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:33 caractere:1
++ $b2 = [Windows.Graphics.Imaging.SoftwareBitmap]::Convert(
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], MethodInvocationException
+    + FullyQualifiedErrorId : NullReferenceException
+ 
+Bitmap convertido: x
+Engine: Windows.Media.Ocr.OcrEngine
+Exce‡Æo ao chamar "RecognizeAsync" com "1" argumento(s): "Referˆncia de objeto nÆo definida para uma instƒncia de um 
+objeto."
+No C:\Users\Victor Ads\Desktop\jarvis samuel\samuel-ai\test_ocr_winrt.ps1:43 caractere:1
++ $res = Await($eng.RecognizeAsync($b2))
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [], MethodInvocationException
+    + FullyQualifiedErrorId : NullReferenceException
+ 
+Linhas reconhecidas: 0

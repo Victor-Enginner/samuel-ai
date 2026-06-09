@@ -1,0 +1,30 @@
+{
+  "assistant": {
+    "name": "Samuel",
+    "version": "1.0.0",
+    "language": "pt-BR"
+  },
+  "server": {
+    "port": 5070,
+    "host": "localhost"
+  },
+  "memory": {
+    "db_path": "./data/samuel.db",
+    "history_limit": 20,
+    "facts_max": 500
+  },
+  "pipeline": {
+    "timeout_ms": 30000,
+    "max_retries": 3,
+    "approval_required_for": ["file_delete", "system_exec", "skill_create"]
+  },
+  "llm": {
+    "max_tokens": 1024,
+    "temperature": 0.7,
+    "fallback_order": ["groq", "gemini", "ollama"]
+  },
+  "tools": {
+    "native_dir": "./src/tools/native",
+    "user_dir": "./src/tools/user-tools"
+  }
+}
