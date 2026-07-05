@@ -13,21 +13,47 @@ import { fileURLToPath }                from 'url';
 import { dirname, join, extname }       from 'path';
 import { loadEnv }                      from './utils/env.js';
 import { getCert }                      from './utils/cert.js';
-import { initMemory, facts, settings, getDb } from './memory/index.js';
+import { initMemory, facts, settings, history, sessions, getDb } from './memory/index.js';
 import { loadTools }                    from './tools/loader.js';
 import { runPipeline }                  from './pipeline/index.js';
-import { generateTTS, listVoices, saveCloneRef, xttsAvailable, cloneRefExists } from './tts/index.js';
-import { listProviders }               from './llm/router.js';
+import { generateTTS, listVoices, saveCloneRef, xttsAvailable, cloneRefExists, warmupTTS } from './tts/index.js';
+import {
+  checkOllamaHealth,
+  getLatencyHistory,
+  getModelStats,
+  getOllamaStatus,
+  getProfileStats,
+  getRouterStats,
+  listProviders,
+  loadModelStats,
+  warmupOllama,
+  onRouterEvent,
+} from './llm/router.js';
+import { validateEnv } from './utils/envCheck.js';
+import {
+  getAllProfiles, setProfile, deleteProfile,
+  listAliases, setAlias, deleteAlias,
+  getAllRoutines, setRoutine, deleteRoutine,
+} from './pipeline/userMacros.js';
 import { initLogger, logger, getRecentLogs, getAlerts, scanProcesses } from './monitor/logger.js';
 import { initLearning, getInsights, getDailySummary, predictNextTool } from './learning/index.js';
+import { listPendingSkills, approvePendingSkill, rejectPendingSkill } from './learning/skillCompiler.js';
 import { initProactive, getProactiveLog }   from './proactive/scheduler.js';
 import { triggerSessionSummary }            from './pipeline/summarize.js';
 import { initCache, getCacheStats }         from './pipeline/responseCache.js';
+import { collectSystemDiagnostic }          from './system/diagnostic.js';
+import { getWorkingMemorySnapshot, isValidSessionId } from './system/workingMemory.js';
+import { getLatestRunAudit, getRunAudit, listRunAudits, summarizeRunAudit } from './system/runAudit.js';
+import { buildVoiceStatus, createVoiceRunState, voiceForEvent } from './system/voiceControl.js';
+import { clearSessionMode, modeStatus, setSessionMode } from './system/operationModes.js';
+import { buildToolCatalog }                 from './tools/catalog.js';
+import { isRunning as wakeWordRunning, setWakeWordBroadcast, startWakeWord, stopWakeWord } from './voice/wakeword_manager.js';
 
 const execAsync = promisify(exec);
 
 // ─── Setup ────────────────────────────────────────────
 loadEnv();
+validateEnv(); // valida o .env e avisa sobre formatos estranhos (não aborta)
 const __dirname  = dirname(fileURLToPath(import.meta.url));
 const ROOT            = join(__dirname, '..');
 const PUBLIC          = join(ROOT, 'public');
@@ -47,6 +73,15 @@ const MIME = {
   '.ico':  'image/x-icon',
 };
 
+function makeSessionId() {
+  return `s_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeSessionId(value) {
+  const id = String(value || '').trim();
+  return /^s_[a-zA-Z0-9_-]{6,80}$/.test(id) ? id : makeSessionId();
+}
+
 // ─── Inicializa serviços ───────────────────────────────
 await initMemory();
 console.log('🧠 Memória inicializada.');
@@ -56,6 +91,7 @@ let _globalBroadcast = null;
 initLogger(getDb(), (msg) => { if (_globalBroadcast) _globalBroadcast(msg); });
 initLearning(getDb());
 initCache(getDb());
+loadModelStats();
 // Proactive init adiado para após o WS estar pronto (precisa do broadcast)
 logger.info('server', 'Samuel AI iniciando...');
 
@@ -101,10 +137,181 @@ async function requestHandler(req, res) {
     return;
   }
 
+  // Linha de vida do sistema: servidor, LLMs, Ollama, memoria, voz e tools
+  if (path === '/api/system/diagnostic') {
+    const report = await collectSystemDiagnostic({ tools });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(report));
+    return;
+  }
+
+  if (path === '/api/tools/catalog') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(buildToolCatalog(tools)));
+    return;
+  }
+
+  if (path === '/api/modes') {
+    const sessionId = urlObj.searchParams.get('sessionId') || 'default';
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(modeStatus(sessionId)));
+      return;
+    }
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const { mode, acao } = JSON.parse(body || '{}');
+          const active = acao === 'sair' ? clearSessionMode(sessionId) : setSessionMode(sessionId, mode);
+          if (!active) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Modo inválido.' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...modeStatus(sessionId) }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'JSON inválido.' }));
+        }
+      });
+      return;
+    }
+  }
+
+  if (path === '/api/voice/status') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(buildVoiceStatus({ wakeWordRunning: wakeWordRunning() })));
+    return;
+  }
+
+  if (path === '/api/wakeword') {
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ running: wakeWordRunning() }));
+      return;
+    }
+    if (req.method === 'POST') {
+      if (_globalBroadcast) _globalBroadcast({ type: 'wakeword', detected: true, message: 'Wake word detectada.' });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, running: wakeWordRunning() }));
+      return;
+    }
+  }
+
+  if (path === '/api/wakeword/start' && req.method === 'POST') {
+    startWakeWord(HTTP_PORT);
+    res.writeHead(202, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, running: wakeWordRunning(), message: 'Wake word solicitada.' }));
+    return;
+  }
+
+  if (path === '/api/wakeword/stop' && req.method === 'POST') {
+    stopWakeWord();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, running: wakeWordRunning() }));
+    return;
+  }
+
+  // Snapshot da memoria de trabalho da sessao atual
+  if (path === '/api/sessions/current' && req.method === 'GET') {
+    const id = String(urlObj.searchParams.get('sessionId') || '').trim();
+    if (!isValidSessionId(id)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'sessionId inválido.' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getWorkingMemorySnapshot(id)));
+    return;
+  }
+
   // Providers ativos
   if (path === '/api/providers') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(listProviders()));
+    res.end(JSON.stringify(getRouterStats()));
+    return;
+  }
+
+  // Macros: perfis de comando + aliases aprendidos (aba MACROS do dashboard)
+  if (path === '/api/macros') {
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ profiles: getAllProfiles(), aliases: listAliases(), routines: getAllRoutines() }));
+      return;
+    }
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const { kind, name, value } = JSON.parse(body || '{}');
+          if (!name || !value || !value.trim()) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'name e value são obrigatórios.' })); return; }
+          if (kind === 'profile')      setProfile(name, value);
+          else if (kind === 'alias')   setAlias(name, value);
+          else if (kind === 'routine') setRoutine(name, value);
+          else { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'kind deve ser profile, alias ou routine.' })); return; }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, profiles: getAllProfiles(), aliases: listAliases(), routines: getAllRoutines() }));
+        } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'JSON inválido.' })); }
+      });
+      return;
+    }
+    if (req.method === 'DELETE') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const { kind, name } = JSON.parse(body || '{}');
+          if (kind === 'profile')      deleteProfile(name);
+          else if (kind === 'alias')   deleteAlias(name);
+          else if (kind === 'routine') deleteRoutine(name);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, profiles: getAllProfiles(), aliases: listAliases(), routines: getAllRoutines() }));
+        } catch { res.writeHead(400); res.end(JSON.stringify({ error: 'JSON inválido.' })); }
+      });
+      return;
+    }
+  }
+
+  // Status do Ollama local usado pelo dashboard e pelo header
+  if (path === '/api/ollama/status') {
+    let status = getOllamaStatus();
+    if (!status.checked) {
+      await checkOllamaHealth({ retries: 1, silent: true });
+      status = getOllamaStatus();
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(status));
+    return;
+  }
+
+  // Tenta reiniciar o serviço local do Ollama. Não bloqueia a UI esperando subir.
+  if (path === '/api/ollama/restart' && req.method === 'POST') {
+    exec('ollama serve', { windowsHide: true }, () => {});
+    setTimeout(() => checkOllamaHealth({ retries: 1, silent: true }).catch(() => {}), 2000);
+    res.writeHead(202, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (path === '/api/latency') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getLatencyHistory()));
+    return;
+  }
+
+  if (path === '/api/models/stats') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getModelStats()));
+    return;
+  }
+
+  if (path === '/api/models/by-task') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getProfileStats()));
     return;
   }
 
@@ -134,6 +341,31 @@ async function requestHandler(req, res) {
     }
   }
 
+  // Limpa apenas a conversa da sessão atual
+  if (path === '/api/sessions/current' && req.method === 'DELETE') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const { sessionId } = JSON.parse(body || '{}');
+        const id = String(sessionId || '').trim();
+        if (!/^s_[a-zA-Z0-9_-]{6,80}$/.test(id)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'sessionId inválido.' }));
+          return;
+        }
+        history.clear(id);
+        sessions.clear(id);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, sessionId: id }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'JSON inválido.' }));
+      }
+    });
+    return;
+  }
+
   // Lista todas as skills disponíveis
   if (path === '/api/skills' && req.method === 'GET') {
     const python = existsSync(PYTHON_SKILLS)
@@ -148,6 +380,28 @@ async function requestHandler(req, res) {
   }
 
   // Instala nova skill Python
+  // Auto-skills pendentes (Reflection → Skill loop): listar / aprovar / rejeitar
+  if (path === '/api/skills/pending') {
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(listPendingSkills()));
+      return;
+    }
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', c => body += c);
+      req.on('end', () => {
+        try {
+          const { action, name } = JSON.parse(body || '{}');
+          const r = action === 'reject' ? rejectPendingSkill(name) : approvePendingSkill(name);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ...r, pending: listPendingSkills() }));
+        } catch { res.writeHead(400); res.end(JSON.stringify({ error: 'JSON inválido.' })); }
+      });
+      return;
+    }
+  }
+
   if (path === '/api/skills/install' && req.method === 'POST') {
     let body = '';
     req.on('data', c => body += c);
@@ -226,6 +480,32 @@ async function requestHandler(req, res) {
     const limit = Number(urlObj.searchParams.get('limit') || 50);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(getAlerts(limit)));
+    return;
+  }
+
+  // ─── Auditoria do pipeline ────────────────────────────────────────────────
+  if (path === '/api/audit/runs') {
+    const sessionId = urlObj.searchParams.get('sessionId') || null;
+    const limit = Math.min(80, Math.max(1, Number(urlObj.searchParams.get('limit') || 20)));
+    const runs = listRunAudits({ sessionId, limit });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ runs }));
+    return;
+  }
+
+  if (path === '/api/audit/latest') {
+    const sessionId = urlObj.searchParams.get('sessionId') || null;
+    const run = getLatestRunAudit(sessionId);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ run, summary: summarizeRunAudit(run) }));
+    return;
+  }
+
+  if (path === '/api/audit/run') {
+    const id = urlObj.searchParams.get('id');
+    const run = id ? getRunAudit(id) : null;
+    res.writeHead(run ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(run ? { run, summary: summarizeRunAudit(run) } : { error: 'Execução não encontrada.' }));
     return;
   }
 
@@ -394,6 +674,7 @@ async function requestHandler(req, res) {
 // ─── WebSocket handler ────────────────────────────────
 function attachWS(server) {
   const wss = new WebSocketServer({ server });
+  wss.on('error', handleListenError('WebSocket', HTTP_PORT));
 
   // Broadcast global: envia para todos os clientes conectados
   _globalBroadcast = (msg) => {
@@ -402,12 +683,34 @@ function attachWS(server) {
       if (client.readyState === 1) client.send(payload);
     });
   };
+  setWakeWordBroadcast(_globalBroadcast);
 
   // Inicia agendador proativo agora que o broadcast está disponível
   initProactive(getDb(), _globalBroadcast);
 
-  wss.on('connection', (ws) => {
-    const sessionId = `s_${Date.now()}`;
+  // Alertas proativos do router (Ollama caiu/voltou, modelo trocado) → UI + voz
+  let _lastAlertSpoken = 0;
+  onRouterEvent((ev) => {
+    const level = (ev.type === 'ollama_up' || ev.type === 'model_switch') ? 'info' : 'warn';
+    _globalBroadcast({ type: 'system_alert', level, event: ev.type, message: ev.message });
+    if (Date.now() - _lastAlertSpoken > 20000) {
+      _lastAlertSpoken = Date.now();
+      generateTTS(ev.message, voiceForEvent('alert'))
+        .then(p => { if (p) { const mime = p.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav'; _globalBroadcast({ type: 'audio', data: readFileSync(p).toString('base64'), mime, sessionId: 'system', ttsChunk: true }); } })
+        .catch(() => {});
+    }
+  });
+
+  // Aquecimentos ESCALONADOS (não saturam o boot): Ollama ~6s, TTS ~14s depois
+  checkOllamaHealth().then((ok) => {
+    if (!ok) return;
+    setTimeout(() => warmupOllama(), 6000);
+    setTimeout(() => warmupTTS().catch(() => {}), 14000);
+  });
+
+  wss.on('connection', (ws, req) => {
+    const urlObj = new URL(req.url || '/', 'http://localhost');
+    const sessionId = normalizeSessionId(urlObj.searchParams.get('sessionId'));
 
     ws.send(JSON.stringify({
       type: 'welcome',
@@ -417,10 +720,23 @@ function attachWS(server) {
 
     // STT ativo por sessão (evita gravações simultâneas)
     let sttProcess = null;
+    const voiceRun = createVoiceRunState({
+      onCancel: (reason) => {
+        logger.info('voice', `Execução cancelada por ${reason}`, { sessionId });
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'generation_cancelled', reason, sessionId }));
+        }
+      },
+    });
 
     ws.on('message', async (raw) => {
       let data;
       try { data = JSON.parse(raw.toString()); } catch { return; }
+
+      if (data.type === 'barge_in' || data.type === 'cancel_generation') {
+        voiceRun.cancel(data.type);
+        return;
+      }
 
       // ── STT local via Whisper ────────────────────────────────────────────
       if (data.type === 'stt_start') {
@@ -433,8 +749,11 @@ function attachWS(server) {
         const device    = String(data.device    ?? -1);
         const threshold = String(data.threshold ?? 0.008);
         const model     = String(data.model     ?? process.env.WHISPER_MODEL ?? 'small');
+        // Silêncio (s) para considerar que você terminou de falar — configurável.
+        // Maior = mais paciente com pausas no meio da fala (não corta cedo).
+        const silence   = String((Number(process.env.TEMPO_ESPERA_FALAR) || 2000) / 1000);
 
-        sttProcess = spawn('py', [whisperScript, device, threshold, model]);
+        sttProcess = spawn('py', [whisperScript, device, threshold, model, silence]);
 
         let output = '';
         sttProcess.stdout.on('data', (chunk) => {
@@ -491,6 +810,9 @@ function attachWS(server) {
 
       if (data.type !== 'chat') return;
 
+      voiceRun.cancel('new_chat');
+      const runRef = voiceRun.startRun();
+
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'thinking', sessionId }));
 
       try {
@@ -500,8 +822,14 @@ function attachWS(server) {
           tools,
           voice: data.voice || process.env.TTS_VOICE || 'jarvis',
           onUpdate:      (u) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'update', ...u })); },
-          onStreamToken: (t) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'stream_token', token: t })); },
+          onStreamToken: (t) => { if (!runRef.cancelled && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stream_token', token: t })); },
+          isCancelled:   () => !!runRef.cancelled,
         });
+
+        if (runRef.cancelled) {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'done', cancelled: true, sessionId }));
+          return;
+        }
 
         if (ws.readyState === 1) {
           ws.send(JSON.stringify({
@@ -513,7 +841,9 @@ function attachWS(server) {
         }
 
         // TTS neural assíncrono
-        generateTTS(result.message, data.voice).then(audioPath => {
+        voiceRun.setActiveSpeech(runRef);
+        generateTTS(result.message, voiceForEvent(result.toolsUsed?.length ? 'execution' : 'normal', data.voice)).then(audioPath => {
+          if (runRef?.cancelled) return;
           if (audioPath && existsSync(audioPath) && ws.readyState === 1) {
             const mime = audioPath.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
             ws.send(JSON.stringify({
@@ -523,17 +853,28 @@ function attachWS(server) {
               sessionId,
             }));
           }
-        }).catch(() => {});
+        }).catch(() => {}).finally(() => {
+          voiceRun.clearActiveSpeech(runRef);
+        });
 
       } catch (err) {
         console.error('Pipeline:', err.message);
         if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'error', message: 'Erro interno.', sessionId }));
+        generateTTS('Erro interno.', voiceForEvent('error')).then(audioPath => {
+          if (audioPath && existsSync(audioPath) && ws.readyState === 1) {
+            const mime = audioPath.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
+            ws.send(JSON.stringify({ type: 'audio', data: readFileSync(audioPath).toString('base64'), mime, sessionId }));
+          }
+        }).catch(() => {});
+      } finally {
+        voiceRun.clearRun(runRef);
       }
     });
 
     ws.on('close', () => {
       // Para o microfone se estiver ativo
       if (sttProcess) { try { sttProcess.kill(); } catch { /* ok */ } }
+      voiceRun.cancel('ws_close');
 
       // Gera resumo da sessão em background — salva como fato com embedding
       triggerSessionSummary(sessionId);
@@ -549,6 +890,25 @@ const httpsServer = cert ? https.createServer({ key: cert.key, cert: cert.cert }
 
 attachWS(httpServer);
 if (httpsServer) attachWS(httpsServer);
+
+function handleListenError(kind, port) {
+  return (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error('');
+      console.error(`[server] Nao consegui iniciar ${kind}: a porta ${port} ja esta em uso.`);
+      console.error('[server] Provavelmente ja existe uma instancia do Samuel aberta.');
+      console.error(`[server] No PowerShell, veja o dono da porta com: Get-NetTCPConnection -LocalPort ${port} -State Listen`);
+      console.error('[server] Ou use: npm run start:safe');
+      console.error('');
+      process.exit(1);
+    }
+    console.error(`[server] Erro ao iniciar ${kind}:`, err.message);
+    process.exit(1);
+  };
+}
+
+httpServer.on('error', handleListenError('HTTP', HTTP_PORT));
+if (httpsServer) httpsServer.on('error', handleListenError('HTTPS', HTTPS_PORT));
 
 httpServer.listen(HTTP_PORT, () => {
   const startHttps = () => {

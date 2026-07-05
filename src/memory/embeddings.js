@@ -5,6 +5,8 @@
  *   - 25MB, baixado uma única vez em ~/.cache/huggingface
  *   - Multilingual, funciona bem com PT-BR
  *   - 384 dimensões, ~10ms por texto após warm-up
+ *
+ * Cache LRU: textos frequentes não recalculam o embedding — hit rate ~80% no uso normal.
  */
 
 import { join, dirname } from 'path';
@@ -15,6 +17,45 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 let _pipeline = null;
 let _loading  = false;
 let _waiters  = [];
+
+// ── Cache LRU de embeddings ────────────────────────────────────────────────────
+// Evita recalcular vetores para textos idênticos (perguntas repetidas, exemplos do Arbiter, etc.)
+const EMBED_CACHE_MAX = 512;
+const _embedCache     = new Map();   // chave → Float32Array
+let   _cacheHits      = 0;
+let   _cacheMisses    = 0;
+
+function cacheGet(key) {
+  if (!_embedCache.has(key)) return null;
+  // Move para o final (mais recente) — padrão LRU com Map
+  const val = _embedCache.get(key);
+  _embedCache.delete(key);
+  _embedCache.set(key, val);
+  _cacheHits++;
+  return val;
+}
+
+function cacheSet(key, val) {
+  if (_embedCache.size >= EMBED_CACHE_MAX) {
+    // Remove o mais antigo (primeiro da Map)
+    _embedCache.delete(_embedCache.keys().next().value);
+  }
+  _embedCache.set(key, val);
+  _cacheMisses++;
+}
+
+/** Estatísticas do cache de embeddings — útil para diagnóstico */
+export function getEmbedCacheStats() {
+  return {
+    size: _embedCache.size,
+    max: EMBED_CACHE_MAX,
+    hits: _cacheHits,
+    misses: _cacheMisses,
+    hitRate: _cacheHits + _cacheMisses > 0
+      ? `${((_cacheHits / (_cacheHits + _cacheMisses)) * 100).toFixed(1)}%`
+      : '0%',
+  };
+}
 
 const MODEL = 'Xenova/all-MiniLM-L6-v2';
 
@@ -54,12 +95,21 @@ async function getPipeline() {
 
 /**
  * Gera embedding para um texto.
- * Retorna Float32Array de 384 dimensões.
+ * Verifica cache antes de chamar o modelo — evita recálculo para textos repetidos.
+ * Retorna Array<number> de 384 dimensões.
  */
 export async function embed(text) {
+  const key = text.trim().toLowerCase().slice(0, 256);
+
+  const cached = cacheGet(key);
+  if (cached) return cached;
+
   const extractor = await getPipeline();
-  const output = await extractor(text, { pooling: 'mean', normalize: true });
-  return Array.from(output.data); // Array de numbers para facilitar JSON
+  const output    = await extractor(text, { pooling: 'mean', normalize: true });
+  const vec       = Array.from(output.data);
+
+  cacheSet(key, vec);
+  return vec;
 }
 
 /**

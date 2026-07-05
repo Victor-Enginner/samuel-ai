@@ -1,26 +1,47 @@
 /**
  * Cache de Respostas Rápidas
  *
- * Para perguntas simples idênticas ou muito similares (cosine ≥ THRESHOLD),
+ * Para perguntas simples IDÊNTICAS (mesma mensagem normalizada),
  * retorna a resposta cacheada sem chamar o LLM — latência ~0ms.
  *
  * Regras de segurança:
- *   - Só cacheia quando isSimple=true (arbiter)
+ *   - Só age quando regexSimple=true (match exato e determinístico do arbiter) —
+ *     mensagens classificadas por embedding podem depender de contexto e NÃO
+ *     podem receber resposta cacheada
+ *   - Lookup por igualdade exata da mensagem normalizada (sem similaridade —
+ *     "parecido" não é "igual" quando a resposta depende da conversa)
  *   - Nunca cacheia respostas que usaram tools (efeitos colaterais)
  *   - Nunca cacheia respostas de erro
  *   - TTL padrão: 5 minutos (respostas simples mudam pouco)
- *   - Threshold de similaridade: 0.97 (quase idêntico)
  */
 
-import { embed, cosineSim } from '../memory/embeddings.js';
-import { logger }           from '../monitor/logger.js';
+import { embed }   from '../memory/embeddings.js';
+import { logger }  from '../monitor/logger.js';
 
 // ─── Configuração ─────────────────────────────────────────────────────────────
 
-const SIMILARITY_THRESHOLD = 0.97;
 const DEFAULT_TTL_MS        = 5 * 60 * 1000;   // 5 minutos
 const MAX_CACHE_ENTRIES     = 200;              // limite para não crescer infinitamente
 const PRUNE_INTERVAL_MS     = 10 * 60 * 1000;  // limpa expirados a cada 10 min
+
+// TTLs por tipo de pergunta — perguntas temporais expiram rápido, identidade nunca
+const TTL_BY_PATTERN = [
+  { pattern: /^(que|qual) (horas?|hora)/i,             ttl: 60 * 1000 },          // 1 min
+  { pattern: /^(qual (é a |a )?data|que dia (é hoje))/i, ttl: 60 * 60 * 1000 },  // 1 hora
+  { pattern: /^(quem é você|qual (é o )?seu nome|o que você (é|faz))/i, ttl: 365 * 24 * 60 * 60 * 1000 }, // 1 ano
+  { pattern: /^(qual (é a |a )?sua versão|que versão)/i, ttl: 365 * 24 * 60 * 60 * 1000 }, // 1 ano
+];
+
+/**
+ * Determina o TTL correto baseado no conteúdo da pergunta.
+ * Perguntas temporais expiram rápido; perguntas de identidade do bot são permanentes.
+ */
+function getTTL(messageText) {
+  for (const { pattern, ttl } of TTL_BY_PATTERN) {
+    if (pattern.test(messageText)) return ttl;
+  }
+  return DEFAULT_TTL_MS;
+}
 
 let _db = null;
 
@@ -47,9 +68,9 @@ function normalize(text) {
 // ─── Leitura do cache ─────────────────────────────────────────────────────────
 
 /**
- * Verifica se existe resposta cacheada similar à mensagem.
+ * Verifica se existe resposta cacheada para mensagem normalizada IDÊNTICA.
  * @param {string} messageText
- * @returns {{ hit: true, response: string, cacheId: number, similarity: number }
+ * @returns {{ hit: true, response: string, cacheId: number }
  *          |{ hit: false }}
  */
 export async function checkCache(messageText) {
@@ -58,43 +79,19 @@ export async function checkCache(messageText) {
   const now  = Date.now();
   const norm = normalize(messageText);
 
-  // Carrega entradas ainda válidas
-  let rows;
+  let best = null;
   try {
     const stmt = _db.prepare(
-      'SELECT id, message_embedding, response FROM response_cache WHERE expires_at > ? LIMIT ?'
+      'SELECT id, response FROM response_cache WHERE message_norm = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1'
     );
-    stmt.bind([now, MAX_CACHE_ENTRIES]);
-    rows = [];
-    while (stmt.step()) rows.push(stmt.getAsObject());
+    stmt.bind([norm, now]);
+    if (stmt.step()) best = stmt.getAsObject();
     stmt.free();
   } catch {
     return { hit: false };
   }
 
-  if (rows.length === 0) return { hit: false };
-
-  // Gera embedding da mensagem atual
-  let queryVec;
-  try {
-    queryVec = await embed(norm);
-  } catch {
-    return { hit: false };
-  }
-
-  // Busca entrada com maior similaridade
-  let best = null;
-  let bestSim = 0;
-
-  for (const row of rows) {
-    try {
-      const vec = JSON.parse(row.message_embedding);
-      const sim = cosineSim(queryVec, vec);
-      if (sim > bestSim) { bestSim = sim; best = row; }
-    } catch { /* embedding corrompido — ignora */ }
-  }
-
-  if (best && bestSim >= SIMILARITY_THRESHOLD) {
+  if (best) {
     // Incrementa hit_count em background
     setImmediate(() => {
       try {
@@ -102,11 +99,11 @@ export async function checkCache(messageText) {
       } catch { /* ok */ }
     });
 
-    logger.info('cache', `HIT (${(bestSim * 100).toFixed(1)}%) "${norm.slice(0, 50)}"`);
-    return { hit: true, response: best.response, cacheId: best.id, similarity: bestSim };
+    logger.info('cache', `HIT (exato) "${norm.slice(0, 50)}"`);
+    return { hit: true, response: best.response, cacheId: best.id };
   }
 
-  logger.debug('cache', `miss (best=${(bestSim * 100).toFixed(1)}%) "${norm.slice(0, 50)}"`);
+  logger.debug('cache', `miss "${norm.slice(0, 50)}"`);
   return { hit: false };
 }
 
@@ -120,7 +117,8 @@ export async function checkCache(messageText) {
  * @param {string} response
  * @param {number} [ttlMs]
  */
-export async function writeCache(messageText, response, ttlMs = DEFAULT_TTL_MS) {
+export async function writeCache(messageText, response, ttlMs = null) {
+  ttlMs = ttlMs ?? getTTL(messageText);
   if (!_db) return;
   if (!response || response.length < 4) return;
 
@@ -191,19 +189,20 @@ export function getCacheStats() {
 /**
  * Stage 3.5 — responseCache
  * Inserido entre reflex e skillFastPath.
- * Só age quando ctx.isSimple === true.
+ * Só age quando regexSimple === true (match determinístico do arbiter) —
+ * classificação por embedding não basta: a mensagem pode depender do contexto
+ * da conversa e a resposta cacheada ignoraria esse contexto.
  */
 export async function responseCacheStage(ctx) {
-  // Só tenta o cache em perguntas simples sem tools
-  if (!ctx.isSimple) return {};
+  if (!ctx.isSimple || !ctx.regexSimple) return {};
 
-  const result = await checkCache(ctx.userMessage);
+  const result = await checkCache(ctx.effectiveMessage || ctx.userMessage);
 
   if (result.hit) {
     return {
       stop:    true,
       response: result.response,
-      context: { response: result.response, fromCache: true, cacheSimilarity: result.similarity },
+      context: { response: result.response, fromCache: true },
     };
   }
 

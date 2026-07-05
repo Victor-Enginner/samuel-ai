@@ -165,10 +165,63 @@
     <h1>SAMUEL AI — DIAGNÓSTICO</h1>
     <div class="sub" id="lastUpdate">aguardando conexão...</div>
   </div>
-  <a class="back-link" href="/">← Voltar ao chat</a>
+  <a class="back-link" href="#" onclick="window.close(); return false;" title="Fecha esta aba — sua conversa continua intacta na aba do chat">✕ Fechar diagnóstico</a>
 </div>
 
 <div class="grid">
+
+  <!-- Linha de vida do sistema -->
+  <div class="card wide">
+    <div class="card-title">LINHA DE VIDA <span class="badge" id="lifeBadge">—</span></div>
+    <div class="stat-row"><span class="stat-key">estado geral</span><span class="stat-val" id="lifeStatus">—</span></div>
+    <div class="stat-row"><span class="stat-key">servidor</span><span class="stat-val info" id="lifeServer">—</span></div>
+    <div class="stat-row"><span class="stat-key">tools</span><span class="stat-val info" id="lifeTools">—</span></div>
+    <div class="stat-row"><span class="stat-key">memória</span><span class="stat-val" id="lifeMemory">—</span></div>
+    <div class="stat-row"><span class="stat-key">voz</span><span class="stat-val" id="lifeVoice">—</span></div>
+    <div style="margin-top:10px;color:var(--text);line-height:1.5" id="lifeSummary">carregando diagnóstico geral...</div>
+    <div style="margin-top:8px;color:var(--muted);line-height:1.4" id="lifeIssues"></div>
+  </div>
+
+  <!-- Motor LLM: Ollama + último modelo -->
+  <div class="card">
+    <div class="card-title">MOTOR LLM</div>
+    <div class="stat-row"><span class="stat-key">Ollama</span><span class="stat-val" id="ollamaState">—</span></div>
+    <div class="stat-row"><span class="stat-key">modelos locais</span><span class="stat-val info" id="ollamaModels">—</span></div>
+    <div class="stat-row"><span class="stat-key">modo</span><span class="stat-val" id="ollamaMode">—</span></div>
+    <div class="stat-row"><span class="stat-key">auto-seleção</span><span class="stat-val" id="ollamaAuto">—</span></div>
+    <div class="stat-row"><span class="stat-key">ativos por papel</span><span class="stat-val info" id="ollamaRoles" style="font-size:11px">—</span></div>
+    <div class="stat-row"><span class="stat-key">último a responder</span><span class="stat-val ok" id="lastModel">—</span></div>
+    <div class="stat-row"><span class="stat-key">perfil usado</span><span class="stat-val" id="lastProfile">—</span></div>
+    <button id="restartOllamaBtn" style="display:none;margin-top:10px;width:100%;padding:8px;background:transparent;border:1px solid var(--red);color:var(--red);font-family:inherit;font-size:12px;cursor:pointer;border-radius:4px">⟳ REINICIAR OLLAMA</button>
+  </div>
+
+  <!-- Latência (gráfico) -->
+  <div class="card wide">
+    <div class="card-title">LATÊNCIA DAS RESPOSTAS <span class="badge" id="latBadge">0</span></div>
+    <div class="stat-row" style="margin-bottom:6px">
+      <span class="stat-key">média</span><span class="stat-val info" id="latAvg">—</span>
+      <span class="stat-key" style="margin-left:16px">última</span><span class="stat-val ok" id="latLast">—</span>
+    </div>
+    <svg id="latChart" viewBox="0 0 300 70" preserveAspectRatio="none" style="width:100%;height:70px;background:var(--surface);border:1px solid var(--border);border-radius:4px">
+      <text x="150" y="38" text-anchor="middle" fill="var(--muted)" font-size="10">sem dados ainda</text>
+    </svg>
+  </div>
+
+  <!-- Comparador de modelos -->
+  <div class="card wide">
+    <div class="card-title">COMPARADOR DE MODELOS <span class="badge" id="modelBadge">0</span></div>
+    <div id="modelList" style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+      <div style="color:var(--muted)">use o Samuel algumas vezes para comparar os modelos…</div>
+    </div>
+  </div>
+
+  <!-- Melhor modelo por tarefa -->
+  <div class="card wide">
+    <div class="card-title">MELHOR MODELO POR TAREFA <span class="badge" id="taskBadge">0</span></div>
+    <div id="taskList" style="display:flex;flex-direction:column;gap:12px;margin-top:4px">
+      <div style="color:var(--muted)">conforme você usa comandos, conversas e raciocínio, mostro qual modelo é melhor em cada um…</div>
+    </div>
+  </div>
 
   <!-- Providers -->
   <div class="card">
@@ -247,6 +300,10 @@ function connect() {
       if (msg.type === 'log_alert')           appendLog(msg);
       if (msg.type === 'proactive_suggestion') appendLog({ level:'INFO', module:'proactive', message: msg.message, timestamp: Date.now() });
       if (msg.type === 'skill_suggestion')     appendLog({ level:'INFO', module:'learning',  message: msg.message, timestamp: Date.now() });
+      if (msg.type === 'system_alert') {
+        appendLog({ level: msg.level === 'info' ? 'INFO' : 'WARN', module: 'sistema', message: msg.message, timestamp: Date.now() });
+        fetchOllama();
+      }
     } catch {}
   };
 }
@@ -254,6 +311,11 @@ connect();
 
 // ─── Polling REST a cada 8s ───────────────────────────────────────────────────
 function loadAll() {
+  fetchSystemDiagnostic();
+  fetchOllama();
+  fetchLatency();
+  fetchModelStats();
+  fetchTaskStats();
   fetchProviders();
   fetchCache();
   fetchInsights();
@@ -262,15 +324,184 @@ function loadAll() {
   fetchLogs();
   document.getElementById('lastUpdate').textContent = 'atualizado: ' + new Date().toLocaleTimeString('pt-BR');
 }
+
+// ─── Linha de vida do sistema ────────────────────────────────────────────────
+async function fetchSystemDiagnostic() {
+  try {
+    const d = await fetch('/api/system/diagnostic').then(r => r.json());
+    const badge = document.getElementById('lifeBadge');
+    const status = document.getElementById('lifeStatus');
+    const cls = d.status === 'online' ? 'ok' : d.status === 'degraded' ? 'warn' : 'danger';
+    const label = d.status === 'online' ? 'ONLINE' : d.status === 'degraded' ? 'DEGRADADO' : 'QUEBRADO';
+
+    badge.textContent = label;
+    status.textContent = label;
+    status.className = 'stat-val ' + cls;
+
+    document.getElementById('lifeServer').textContent =
+      `PID ${d.server?.pid ?? '—'} · ${Math.round(d.server?.uptimeSec ?? 0)}s · HTTP ${d.server?.httpPort ?? '—'}`;
+    document.getElementById('lifeTools').textContent =
+      `${d.tools?.loaded ?? 0} carregadas · ${d.tools?.native ?? 0} nativas · ${d.tools?.pythonSkills ?? 0} python`;
+
+    const memory = document.getElementById('lifeMemory');
+    memory.textContent = d.memory?.message || '—';
+    memory.className = 'stat-val ' + (d.memory?.ok ? 'ok' : 'danger');
+
+    const voice = document.getElementById('lifeVoice');
+    voice.textContent = d.voices ? `${d.voices.available}/${d.voices.total} vozes · padrão ${d.voices.defaultVoice}` : '—';
+    voice.className = 'stat-val ' + (d.voices?.ok ? 'ok' : 'warn');
+
+    document.getElementById('lifeSummary').textContent = d.summary || '';
+    document.getElementById('lifeIssues').innerHTML = (d.issues || []).length
+      ? (d.issues || []).map(i => `<div><span class="stat-val ${i.level === 'danger' ? 'danger' : i.level === 'warn' ? 'warn' : 'info'}">${i.area}</span>: ${escHtml(i.message)}</div>`).join('')
+      : '<span class="stat-val ok">nenhum ponto crítico detectado</span>';
+  } catch (err) {
+    document.getElementById('lifeStatus').textContent = 'SEM RESPOSTA';
+    document.getElementById('lifeStatus').className = 'stat-val danger';
+    document.getElementById('lifeSummary').textContent = 'Não consegui consultar /api/system/diagnostic.';
+  }
+}
+
+// ─── Ollama (motor local) ─────────────────────────────────────────────────────
+async function fetchOllama() {
+  try {
+    const s = await fetch('/api/ollama/status').then(r => r.json());
+    const st = document.getElementById('ollamaState');
+    if (s.healthy) { st.textContent = '● ONLINE'; st.className = 'stat-val ok'; }
+    else           { st.textContent = '○ OFFLINE'; st.className = 'stat-val danger'; }
+    document.getElementById('ollamaModels').textContent = s.models?.length ? `${s.models.length}: ${s.models.join(', ')}` : '—';
+    const MODES = { hybrid: 'HÍBRIDO (nuvem p/ rápido, local p/ longo)', local: 'LOCAL primeiro ⚡', cloud: 'NUVEM primeiro ☁' };
+    document.getElementById('ollamaMode').textContent   = MODES[s.mode] || (s.first ? 'LOCAL primeiro' : 'NUVEM primeiro');
+    const auto = document.getElementById('ollamaAuto');
+    auto.textContent = s.autoSelect ? '● ATIVA (pelo desempenho)' : '○ fixa (prioridade)';
+    auto.className   = 'stat-val ' + (s.autoSelect ? 'ok' : '');
+    if (s.roles) {
+      document.getElementById('ollamaRoles').textContent =
+        `conversa:${s.roles.fast} · comandos:${s.roles.tools} · raciocínio:${s.roles.reasoning}`;
+    }
+    // Botão de reiniciar só aparece quando offline
+    document.getElementById('restartOllamaBtn').style.display = s.healthy ? 'none' : 'block';
+  } catch {}
+}
+
+// Botão "Reiniciar Ollama"
+document.getElementById('restartOllamaBtn').addEventListener('click', async (e) => {
+  const btn = e.target;
+  btn.disabled = true; btn.textContent = '⟳ Reiniciando…';
+  try {
+    await fetch('/api/ollama/restart', { method: 'POST' });
+    appendLog({ level: 'INFO', module: 'ollama', message: 'Reinício solicitado — aguardando…', timestamp: Date.now() });
+    setTimeout(() => { fetchOllama(); btn.disabled = false; btn.textContent = '⟳ REINICIAR OLLAMA'; }, 8000);
+  } catch {
+    btn.disabled = false; btn.textContent = '⟳ REINICIAR OLLAMA';
+  }
+});
+
+// ─── Latência (sparkline) ─────────────────────────────────────────────────────
+async function fetchLatency() {
+  try {
+    const d = await fetch('/api/latency').then(r => r.json());
+    document.getElementById('latBadge').textContent = d.count || 0;
+    document.getElementById('latAvg').textContent  = d.avg  ? (d.avg / 1000).toFixed(1) + 's' : '—';
+    document.getElementById('latLast').textContent = d.last ? (d.last.ms / 1000).toFixed(1) + 's' : '—';
+    drawSparkline(d.history || []);
+  } catch {}
+}
+
+function drawSparkline(hist) {
+  const svg = document.getElementById('latChart');
+  if (!hist.length) return;
+  const W = 300, H = 70, pad = 4;
+  const max = Math.max(...hist.map(h => h.ms), 1000);
+  const n = hist.length;
+  const x = i => pad + (i / Math.max(n - 1, 1)) * (W - 2 * pad);
+  const y = ms => H - pad - (ms / max) * (H - 2 * pad);
+  const pts = hist.map((h, i) => `${x(i).toFixed(1)},${y(h.ms).toFixed(1)}`).join(' ');
+  // cor por velocidade do último ponto
+  const lastMs = hist[hist.length - 1].ms;
+  const color = lastMs > 60000 ? 'var(--red)' : lastMs > 20000 ? 'var(--yellow)' : 'var(--green)';
+  const dots = hist.map((h, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(h.ms).toFixed(1)}" r="1.6" fill="${h.provider && h.provider.startsWith('ollama') ? 'var(--cyan)' : 'var(--purple)'}"><title>${h.model} • ${(h.ms/1000).toFixed(1)}s • ${h.profile}</title></circle>`).join('');
+  svg.innerHTML = `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5"/>${dots}`;
+}
+
+// ─── Comparador de modelos ────────────────────────────────────────────────────
+async function fetchModelStats() {
+  try {
+    const d = await fetch('/api/models/stats').then(r => r.json());
+    const el = document.getElementById('modelList');
+    document.getElementById('modelBadge').textContent = d.models?.length || 0;
+    if (!d.models || d.models.length === 0) return;
+    const maxAvg = Math.max(...d.models.map(m => m.avg), 1);
+    el.innerHTML = d.models.map(m => {
+      const pct  = Math.max(4, (m.avg / maxAvg) * 100);
+      const secs = (m.avg / 1000).toFixed(1);
+      const isRec = m.model === d.recommended;
+      const barColor = m.local ? 'var(--cyan)' : 'var(--purple)';
+      return `
+      <div style="display:flex;align-items:center;gap:8px;font-size:12px">
+        <span style="width:140px;flex-shrink:0;color:${isRec ? 'var(--green)' : 'var(--text)'}" title="${m.local ? 'local (Ollama)' : 'cloud'}">
+          ${isRec ? '★ ' : ''}${m.model}
+        </span>
+        <div style="flex:1;background:var(--surface);border:1px solid var(--border);border-radius:3px;height:16px;position:relative">
+          <div style="width:${pct}%;height:100%;background:${barColor};opacity:.5;border-radius:3px"></div>
+          <span style="position:absolute;left:6px;top:0;line-height:16px;color:var(--text)">${secs}s</span>
+        </div>
+        <span style="width:70px;flex-shrink:0;text-align:right;color:var(--muted)">${m.count}x · ${(m.min/1000).toFixed(1)}-${(m.max/1000).toFixed(1)}s</span>
+      </div>`;
+    }).join('') + `<div style="margin-top:6px;color:var(--muted);font-size:11px">★ recomendado para seu hardware · <span style="color:var(--cyan)">▮</span> local · <span style="color:var(--purple)">▮</span> nuvem</div>`;
+  } catch {}
+}
+
+// ─── Melhor modelo por tarefa ─────────────────────────────────────────────────
+const TASK_NAMES = {
+  fast: '💬 Conversa rápida', simple: '💬 Conversa rápida',
+  tools: '⚡ Comandos', complex: '📝 Tarefas longas',
+  reasoning: '🧠 Raciocínio', code: '💻 Código',
+  vision: '👁 Visão', offline: '🔌 Offline', fallback: '↩ Fallback',
+};
+async function fetchTaskStats() {
+  try {
+    const data = await fetch('/api/models/by-task').then(r => r.json());
+    const el = document.getElementById('taskList');
+    document.getElementById('taskBadge').textContent = data.length || 0;
+    if (!data.length) return;
+    el.innerHTML = data.map(t => {
+      const title = TASK_NAMES[t.profile] || t.profile;
+      const rows = t.models.map((m, i) => {
+        const secs = (m.avg / 1000).toFixed(1);
+        const isBest = i === 0;
+        const tag = m.local ? '' : ' <span style="color:var(--purple)">☁</span>';
+        return `<div style="display:flex;gap:8px;font-size:12px;padding-left:${isBest?'0':'4px'}">
+          <span style="width:150px;flex-shrink:0;color:${isBest?'var(--green)':'var(--text)'}">${isBest?'★ ':'&nbsp;&nbsp;'}${m.model}${tag}</span>
+          <span style="color:var(--muted)">${secs}s · ${m.count}x</span>
+        </div>`;
+      }).join('');
+      return `<div>
+        <div style="color:var(--cyan);font-size:12px;margin-bottom:4px;border-bottom:1px solid var(--border);padding-bottom:2px">${title}</div>
+        ${rows}
+      </div>`;
+    }).join('');
+  } catch {}
+}
 setInterval(loadAll, 8000);
 
 // ─── Providers ────────────────────────────────────────────────────────────────
 async function fetchProviders() {
   try {
-    const data = await fetch('/api/providers').then(r => r.json());
+    const stats = await fetch('/api/providers').then(r => r.json());
+    // getRouterStats() retorna objeto { providers, lastResponse, ... }
+    const data = Array.isArray(stats) ? stats : (stats.providers || []);
     const el   = document.getElementById('providerList');
     const avail = data.filter(p => p.available).length;
     document.getElementById('provBadge').textContent = avail + '/' + data.length;
+
+    // Último modelo que respondeu
+    const lr = stats.lastResponse;
+    if (lr) {
+      const ago = Math.round((Date.now() - lr.ts) / 1000);
+      document.getElementById('lastModel').textContent   = lr.model || lr.provider;
+      document.getElementById('lastProfile').textContent = `${lr.profile} • há ${ago}s`;
+    }
 
     el.innerHTML = data.map(p => `
       <div class="prov-item ${p.available ? '' : ''}">

@@ -13,7 +13,13 @@ const state = {
   vadThreshold: parseFloat(localStorage.getItem('vadThreshold') || '0.01'),
   calibrated: localStorage.getItem('micCalibrated') === 'true',
   voice:      localStorage.getItem('voice') || 'jarvis',
+  sessionId:  localStorage.getItem('samuelSessionId') || makeSessionId(),
+  mode:       'chat',
 };
+
+function makeSessionId() {
+  return `s_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 /** Salva uma ou mais preferências no servidor (SQLite) e no localStorage */
 async function saveSetting(key, value) {
@@ -151,10 +157,74 @@ async function loadMicDevices() {
 }
 loadMicDevices();
 
+function updateClock() {
+  const now = new Date();
+  const dateEl = $('clockDate');
+  const timeEl = $('clockTime');
+  if (dateEl) dateEl.textContent = now.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
+  if (timeEl) timeEl.textContent = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+async function updateOllamaChip() {
+  const dot = $('ollamaDot');
+  const model = $('ollamaModel');
+  const chip = $('ollamaChip');
+  if (!dot || !model) return;
+  try {
+    const [s, stats] = await Promise.all([
+      fetch('/api/ollama/status').then(r => r.json()).catch(() => ({})),
+      fetch('/api/providers').then(r => r.json()).catch(() => ({})),
+    ]);
+    dot.style.background = s.healthy ? 'var(--cy-green)' : 'var(--cy-orange)';
+    const last = stats.lastResponse;
+    if (last) {
+      // Mostra AO VIVO o modelo que acabou de responder (groq, llama3.1:8b, etc.)
+      const name = String(last.model || last.provider).replace(/^.*\//, '');
+      model.textContent = name.slice(0, 16);
+      const ago = Math.round((Date.now() - last.ts) / 1000);
+      if (chip) chip.title = `Respondeu agora: ${name} · perfil ${last.profile} · há ${ago}s`;
+    } else {
+      model.textContent = s.healthy ? (s.roles?.tools || 'ON') : 'OFF';
+    }
+  } catch {
+    dot.style.background = '#555';
+    model.textContent = 'ERR';
+  }
+}
+
+async function updateModeChip() {
+  const value = $('modeValue');
+  const chip = $('modeChip');
+  if (!value) return;
+  try {
+    const data = await fetch(`/api/modes?sessionId=${encodeURIComponent(state.sessionId)}`).then(r => r.json());
+    state.mode = data.active?.id || 'chat';
+    const label = (data.active?.label || state.mode).replace(/^Modo\s+/i, '').toUpperCase();
+    value.textContent = label.slice(0, 12);
+    if (chip) chip.title = `${data.active?.label || 'Modo'} — ${data.active?.description || ''}`;
+  } catch {
+    value.textContent = 'ERR';
+  }
+}
+
+async function setOperationMode(mode) {
+  try {
+    await fetch(`/api/modes?sessionId=${encodeURIComponent(state.sessionId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mode ? { mode } : { acao: 'sair' }),
+    });
+    await updateModeChip();
+    if (_activeTab === 'modes') loadModesPanel();
+  } catch {
+    addNotice('Não consegui alterar o modo agora.');
+  }
+}
+
 // ─── WebSocket ────────────────────────────────────────
 function getWSUrl() {
   const proto = IS_HTTPS ? 'wss' : 'ws';
-  return `${proto}://${location.host}`;
+  return `${proto}://${location.host}?sessionId=${encodeURIComponent(state.sessionId)}`;
 }
 
 function connect() {
@@ -179,16 +249,30 @@ function connect() {
   };
 }
 
+// Cor do fundo de estrelas reage ao ciclo (verde ouvindo, roxo processando, laranja respondendo)
+let _bgIdleTimer = null;
+function bgState(s) {
+  window.cellsBg?.setState(s);
+  clearTimeout(_bgIdleTimer);
+  if (s === 'speaking')  _bgIdleTimer = setTimeout(() => window.cellsBg?.setState('idle'), 4000);
+  if (s === 'thinking')  _bgIdleTimer = setTimeout(() => window.cellsBg?.setState('idle'), 60000);
+  if (s === 'listening') _bgIdleTimer = setTimeout(() => window.cellsBg?.setState('idle'), 30000);
+}
+
 function handleMsg(data) {
   switch (data.type) {
     case 'welcome':
-      hideWelcome();
-      addMessage('ai', data.message);
+      if (data.sessionId) {
+        state.sessionId = data.sessionId;
+        localStorage.setItem('samuelSessionId', data.sessionId);
+        updateModeChip();
+      }
       break;
     case 'thinking':
       setStatus('thinking', 'PROCESSANDO');
       logoCore.classList.add('thinking');
       showThinking('ANALISANDO...');
+      bgState('thinking');   // fundo → roxo
       break;
     case 'update':
       updateThinking(data.message || 'EXECUTANDO...');
@@ -201,16 +285,28 @@ function handleMsg(data) {
       voiceLabel.textContent = 'WHISPER: OUVINDO...';
       voiceTranscript.textContent = '';
       $('whisperBtn')?.classList.add('recording');
+      bgState('listening'); // fundo → verde
       break;
     case 'stt_result':
       _whisperActive = false;
       $('whisperBtn')?.classList.remove('recording');
       voiceBar.classList.remove('active');
       if (data.success && data.text) {
-        messageInput.value = data.text;
-        autoResize();
+        // NÃO auto-envia — você revisa e tecla ENTER (chat ou modo imersivo)
         voiceTranscript.textContent = data.text;
-        setTimeout(() => sendMessage(), 300);
+        window.cellsBg?.setState('idle');
+        if (window.VoiceMode?.isOpen()) {
+          // Modo imersivo: usa SÓ o orb (não polui o campo do chat)
+          window._vmPendingText = data.text;
+          window.VoiceMode?.setState('idle');
+          window.VoiceMode?.setTranscript(`"${data.text}" — tecle ENTER para enviar`);
+        } else {
+          // Chat: preenche o campo pra você revisar e teclar Enter
+          messageInput.value = data.text;
+          autoResize();
+          messageInput.focus();
+          addNotice('🎙️ Texto reconhecido — revise e tecle <b>Enter</b> para enviar.');
+        }
       } else {
         addNotice(`⚠ Whisper: ${data.error || 'Nada reconhecido.'}`);
       }
@@ -220,9 +316,26 @@ function handleMsg(data) {
       $('whisperBtn')?.classList.remove('recording');
       voiceBar.classList.remove('active');
       break;
+    case 'generation_cancelled':
+      removeThinking();
+      logoCore.classList.remove('thinking');
+      state.thinking = false;
+      setStatus('connected', 'ONLINE');
+      bgState('idle');
+      break;
+    case 'wakeword':
+      stopCurrentAudio();
+      if (window.VoiceMode?.isOpen()) {
+        window.VoiceMode.setState('listening');
+        window.VoiceMode.setTranscript('Samuel acordou. Pode falar.');
+      } else {
+        addNotice('Wake word detectada. Pode falar pelo microfone.');
+      }
+      break;
     case 'stream_token':
       removeThinking();
       appendStreamToken(data.token);
+      bgState('speaking');   // fundo → laranja
       break;
     case 'response':
       removeThinking();
@@ -232,10 +345,13 @@ function handleMsg(data) {
         finalizeStreamingMessage(data.toolsUsed);
       } else {
         addMessage('ai', data.message, data.toolsUsed);
+        bgState('speaking');
       }
+      updateOllamaChip(); // atualiza o chip do modelo na hora (quem respondeu)
       break;
     case 'audio':
       if (state.ttsEnabled) playAudioBase64(data.data, data.mime);
+      bgState('speaking');   // fundo → laranja enquanto fala
       break;
     case 'error':
       removeThinking();
@@ -301,7 +417,7 @@ function beginRecognition() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const recognition = new SR();
   recognition.lang             = 'pt-BR';
-  recognition.continuous       = false;
+  recognition.continuous       = true;  // não corta na pausa — você clica no mic pra parar
   recognition.interimResults   = true;
   recognition.maxAlternatives  = 3;
 
@@ -335,8 +451,14 @@ function beginRecognition() {
   recognition.onend = () => {
     const text = messageInput.value.trim();
     stopRecording();
-    if (text) setTimeout(() => sendMessage(), 350);
-    else addNotice('Nada detectado — tente falar mais alto ou calibre o microfone (⚙ → Calibrar Mic).');
+    if (text) {
+      // NÃO auto-envia: você revisa e tecla ENTER (controle de volta)
+      messageInput.focus();
+      window.cellsBg?.setState('idle');
+      addNotice('🎙️ Texto reconhecido — revise e tecle <b>Enter</b> para enviar.');
+    } else {
+      addNotice('Nada detectado — tente falar mais alto ou calibre o microfone (⚙ → Calibrar Mic).');
+    }
   };
 
   recognition.onerror = (ev) => {
@@ -544,18 +666,51 @@ function stopCurrentAudio() {
   }
 }
 
+function interruptSamuel(reason = 'barge_in') {
+  stopCurrentAudio();
+  if (state.ws?.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify({ type: 'barge_in', reason, sessionId: state.sessionId }));
+  }
+}
+
 function sendMessage(text) {
   const msg = (text !== undefined ? text : messageInput.value).trim();
   if (!msg || !state.connected || state.thinking) return;
-  stopCurrentAudio(); // interrompe voz em andamento
+  interruptSamuel('new_user_message'); // interrompe voz em andamento
   hideWelcome();
   addMessage('user', msg);
   if (text === undefined) { messageInput.value = ''; autoResize(); }
   const voice = state.voice || 'jarvis';
-  state.ws.send(JSON.stringify({ type: 'chat', message: msg, voice }));
+  state.ws.send(JSON.stringify({ type: 'chat', message: msg, voice, sessionId: state.sessionId }));
   state.thinking = true;
 }
 window.sendQuick = (text) => sendMessage(text);
+
+async function clearConversation() {
+  if (state.thinking) return;
+  const oldSessionId = state.sessionId;
+  try {
+    await fetch('/api/sessions/current', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: oldSessionId }),
+    });
+  } catch { /* o reset visual ainda acontece */ }
+
+  state.sessionId = makeSessionId();
+  localStorage.setItem('samuelSessionId', state.sessionId);
+  state.thinking = false;
+  removeThinking();
+  stopCurrentAudio();
+  chatBox.querySelectorAll('.message, .notice-bar, .thinking-row').forEach(el => el.remove());
+  addNotice('Conversa limpa. Comecei uma nova sessão.');
+
+  if (state.ws?.readyState === WebSocket.OPEN || state.ws?.readyState === WebSocket.CONNECTING) {
+    state.ws.close();
+  } else {
+    connect();
+  }
+}
 
 // ─── UI helpers ───────────────────────────────────────
 function hideWelcome() {
@@ -695,6 +850,7 @@ function toggleSidebar() {
 
 function loadActiveTab() {
   if (_activeTab === 'skills')  loadSkillsList();
+  if (_activeTab === 'modes')   loadModesPanel();
   if (_activeTab === 'memory')  loadMemoryPanel();
 }
 
@@ -731,6 +887,36 @@ async function loadSkillsList() {
   `;
 }
 
+async function loadModesPanel() {
+  const list = $('modesList');
+  if (!list) return;
+  list.innerHTML = '<div class="skill-item">Carregando...</div>';
+  try {
+    const data = await fetch(`/api/modes?sessionId=${encodeURIComponent(state.sessionId)}`).then(r => r.json());
+    const active = data.active?.id || 'chat';
+    const modes = data.modes || [];
+    list.innerHTML = `
+      <div class="skill-group-label">ATIVO</div>
+      <div class="mode-active-card">
+        <span class="mode-active-name">${data.active?.label || active}</span>
+        <span class="mode-active-desc">${data.active?.description || ''}</span>
+      </div>
+      <div class="skill-group-label" style="margin-top:8px">MODOS</div>
+      ${modes.map(m => `
+        <button class="mode-item ${m.id === active ? 'active' : ''}" onclick="window.setSamuelMode('${m.id}')">
+          <span>${m.label}</span>
+          <small>${m.description}</small>
+        </button>
+      `).join('')}
+      <button class="mode-exit-btn" onclick="window.setSamuelMode(null)">VOLTAR AO CHAT NORMAL</button>
+    `;
+  } catch {
+    list.innerHTML = '<div class="skill-item" style="color:var(--cy-orange)">Erro ao carregar modos.</div>';
+  }
+}
+
+window.setSamuelMode = setOperationMode;
+
 async function loadMemoryPanel() {
   $('memoryList').innerHTML = '<div class="skill-item">Carregando...</div>';
   try {
@@ -756,6 +942,12 @@ window.deleteFact = async function(key) {
 };
 
 $('memRefreshBtn')?.addEventListener('click', loadMemoryPanel);
+$('modesRefreshBtn')?.addEventListener('click', loadModesPanel);
+$('modeChip')?.addEventListener('click', () => {
+  if (!sidebar.classList.contains('open')) sidebar.classList.add('open');
+  sidebarToggle?.classList.add('active');
+  document.querySelector('.sidebar-tab[data-tab="modes"]')?.click();
+});
 
 // ── Instalar Skill ─────────────────────────────────────
 $('installBtn')?.addEventListener('click', async () => {
@@ -878,6 +1070,7 @@ async function startWhisper() {
   if (_whisperActive) { cancelWhisper(); return; }
   if (!state.connected) { addNotice('⚠ Conecte ao servidor antes de usar o Whisper.'); return; }
 
+  interruptSamuel('voice_input');
   _whisperActive = true;
   const btn = $('whisperBtn');
   btn?.classList.add('recording');
@@ -927,12 +1120,30 @@ async function checkWhisperAvailable() {
 $('sendBtn').addEventListener('click',  () => sendMessage());
 $('micBtn').addEventListener('click',   toggleMic);
 $('whisperBtn')?.addEventListener('click', startWhisper);
+$('clearChatBtn')?.addEventListener('click', clearConversation);
 sidebarToggle.addEventListener('click', toggleSidebar);
 voiceCancel.addEventListener('click', () => {
+  interruptSamuel('voice_cancel');
   if (_whisperActive) cancelWhisper();
   else stopRecording();
 });
+// Modo imersivo: ENTER envia o texto reconhecido por voz (não há campo visível no orb)
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey) return;
+  if (window.VoiceMode?.isOpen() && window._vmPendingText) {
+    e.preventDefault();
+    const t = window._vmPendingText; window._vmPendingText = null;
+    window.SFX?.confirm();
+    window.VoiceMode?.setState('thinking');
+    sendMessage(t);
+  }
+});
 messageInput.addEventListener('keydown', e => {
+  // Som de digitação — só para teclas que produzem/alteram texto (não Enter, não modificadores/atalhos)
+  if (window.SFX && e.key !== 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey
+      && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete')) {
+    window.SFX.key();
+  }
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
 });
 messageInput.addEventListener('input', autoResize);
@@ -940,28 +1151,42 @@ messageInput.addEventListener('input', autoResize);
 
 // ─── VoiceMode mic ────────────────────────────────────
 window._voiceModeStartMic = function() {
+  // TOGGLE push-to-talk: se já está ouvindo, PARA (não corta sozinho na pausa)
+  if (window._vmRec) { window.SFX?.micOff(); try { window._vmRec.stop(); } catch { /* ok */ } return; }
+  if (_whisperActive) { window.SFX?.micOff(); cancelWhisper(); return; }
+
+  interruptSamuel('voice_mode_input');
   if (state.whisperAvailable && state.connected) {
+    window.SFX?.micOn();
     startWhisper();
   } else if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const rec = new SR(); rec.lang='pt-BR'; rec.interimResults=true; rec.continuous=false;
+    const rec = new SR(); rec.lang='pt-BR'; rec.interimResults=true; rec.continuous=true; // não corta — você clica pra parar
+    window._vmRec = rec;
     const btn = document.getElementById('vmMicBtn');
     btn?.classList.add('listening');
-    window.VoiceMode?.setState('listening'); window.VoiceMode?.setTranscript('Ouvindo...');
-    rec.onresult = e => window.VoiceMode?.setTranscript(Array.from(e.results).map(r=>r[0].transcript).join(''));
+    window.SFX?.micOn();
+    window.VoiceMode?.setState('listening');
+    window.VoiceMode?.setTranscript('Ouvindo... (toque no mic de novo para parar)');
+    rec.onresult = e => window.VoiceMode?.setTranscript(Array.from(e.results).map(r=>r[0].transcript).join(''), { live: true });
     let orbMicStream = null;
     const stopOrbMic = () => { orbMicStream?.getTracks().forEach(t => t.stop()); orbMicStream = null; };
     rec.onend = () => {
+      window._vmRec = null;
       stopOrbMic();
       btn?.classList.remove('listening');
       const txt = document.getElementById('vmTranscript')?.textContent?.trim();
       if (txt && txt !== 'Ouvindo...' && txt !== 'Toque no microfone para começar') {
-        window.VoiceMode?.setState('thinking'); sendMessage(txt);
+        // NÃO auto-envia: guarda e espera você teclar ENTER (ou tocar de novo no mic)
+        window._vmPendingText = txt;
+        window.VoiceMode?.setState('idle');
+        window.VoiceMode?.setTranscript(`"${txt}" — tecle ENTER para enviar`);
       } else {
         window.VoiceMode?.setState('idle'); window.VoiceMode?.setTranscript('Toque no microfone para começar');
       }
     };
     rec.onerror = () => {
+      window._vmRec = null;
       stopOrbMic();
       btn?.classList.remove('listening');
       window.VoiceMode?.setState('idle'); window.VoiceMode?.setTranscript('Erro no microfone');
@@ -972,9 +1197,23 @@ window._voiceModeStartMic = function() {
   }
 };
 
+// Limpeza ao SAIR do modo voz: para o reconhecimento e descarta texto pendente
+// (evita vazar a fala do modo imersivo pro chat / mandar texto errado depois).
+window._voiceModeStopMic = function() {
+  if (window._vmRec) { try { window._vmRec.stop(); } catch { /* ok */ } window._vmRec = null; }
+  if (_whisperActive) { try { cancelWhisper(); } catch { /* ok */ } }
+  window._vmPendingText = null;
+};
+
 // ─── Carrega configurações do servidor e inicia ───────
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
 loadSettings().finally(() => {
+  updateClock();
+  updateOllamaChip();
+  updateModeChip();
+  setInterval(updateClock, 30000);
+  setInterval(updateOllamaChip, 5000); // chip do modelo ao vivo (igual o terminal)
+  setInterval(updateModeChip, 10000);
   connect();
   checkWhisperAvailable();
 });

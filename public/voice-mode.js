@@ -221,8 +221,41 @@
     overlay?.setAttribute('data-state', s);
   }
 
-  function setTranscript(text) {
-    if (transEl) transEl.textContent = text || '';
+  // Transcript: modo "ao vivo" faz cada palavra subir com leve fade/blur conforme você fala.
+  // Texto antigo some por cima atrás de um degradê (não polui o orb em falas longas).
+  let _lastWords = [];
+
+  function setTranscript(text, opts = {}) {
+    if (!transEl) return;
+    text = text || '';
+
+    // Mensagens de status (prompts, "Ouvindo...", etc.) → texto simples, sem animação
+    if (!opts.live) {
+      _lastWords = [];
+      transEl.classList.remove('vm-transcript-live');
+      transEl.textContent = text;
+      return;
+    }
+
+    // Modo ao vivo: anexa só as palavras NOVAS animando a subida
+    transEl.classList.add('vm-transcript-live');
+    const words = text.trim().split(/\s+/).filter(Boolean);
+
+    // quantas palavras coincidem com o render anterior (prefixo comum)
+    let common = 0;
+    while (common < words.length && common < _lastWords.length && words[common] === _lastWords[common]) common++;
+
+    // se o texto mudou/encolheu (ex.: correção do reconhecimento), reconstrói
+    if (common < _lastWords.length) { transEl.innerHTML = ''; common = 0; }
+
+    for (let i = common; i < words.length; i++) {
+      const span = document.createElement('span');
+      span.className = 'vm-word';
+      span.textContent = words[i] + ' ';
+      transEl.appendChild(span);
+    }
+    _lastWords = words;
+    transEl.scrollTop = transEl.scrollHeight; // mantém as palavras novas visíveis embaixo
   }
 
   function connectAudioElement(audioEl) {
@@ -278,13 +311,22 @@
 
   function close() {
     if (!overlay) return;
+    window._voiceModeStopMic?.(); // para o mic e limpa texto pendente (evita vazamento)
     overlay.classList.add('vm-hidden');
     disconnectAudio();
     setState('idle');
     setTranscript('');
   }
 
-  if (micBtn) micBtn.addEventListener('click', () => { window._voiceModeStartMic?.(); });
+  if (micBtn) micBtn.addEventListener('click', () => {
+    // Se já está ouvindo, para; senão começa
+    if (micBtn._vmStop) {
+      micBtn._vmStop();
+      micBtn._vmStop = null;
+    } else {
+      window._voiceModeStartMic?.();
+    }
+  });
   if (exitBtn) exitBtn.addEventListener('click', close);
   document.getElementById('vmOpenBtn')?.addEventListener('click', () => {
     overlay?.classList.contains('vm-hidden') ? open() : close();

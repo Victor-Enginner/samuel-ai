@@ -32,14 +32,23 @@
       </div>
     </div>
     <div class="header-right">
+      <div class="stat-chip" id="clockChip" title="Hora e data atuais">
+        <span class="stat-label" id="clockDate">—</span>
+        <span class="stat-value" id="clockTime">--:--</span>
+      </div>
       <div class="stat-chip" id="protocolChip">
         <span class="stat-label">PROTO</span>
         <span class="stat-value" id="statProto">HTTP</span>
       </div>
-      <div class="stat-chip">
-        <span class="stat-label">LLM</span>
-        <span class="stat-value">GROQ</span>
+      <div class="stat-chip" id="ollamaChip" title="Status do Ollama (modelos locais)">
+        <span class="status-dot" id="ollamaDot" style="background:#555"></span>
+        <span class="stat-label">OLLAMA</span>
+        <span class="stat-value" id="ollamaModel">—</span>
       </div>
+      <button class="mode-chip" id="modeChip" title="Modo operacional ativo">
+        <span class="stat-label">MODO</span>
+        <span class="stat-value" id="modeValue">CHAT</span>
+      </button>
       <button class="icon-btn vm-open-icon" id="vmOpenBtn" title="Modo Voz Imersivo">
         <svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" width="14" height="14">
           <circle cx="10" cy="10" r="3.5" fill="currentColor"/>
@@ -47,6 +56,9 @@
           <circle cx="10" cy="10" r="9"   stroke="currentColor" stroke-width="0.6" stroke-dasharray="2 2" opacity="0.35"/>
         </svg>
       </button>
+      <a class="icon-btn" href="/status.html" target="_blank" rel="noopener" title="Dashboard de diagnóstico (abre em nova aba)" style="text-decoration:none">📊</a>
+      <button class="icon-btn" id="clearChatBtn" title="Limpar conversa">CLR</button>
+      <button class="icon-btn" id="fullscreenBtn" title="Tela Cheia [F11]">⛶</button>
       <button class="icon-btn" id="settingsBtn" title="Configurações">⚙</button>
     </div>
   </header>
@@ -56,13 +68,47 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-tabs">
         <button class="sidebar-tab active" data-tab="skills">SKILLS</button>
+        <button class="sidebar-tab" data-tab="modes">MODOS</button>
+        <button class="sidebar-tab" data-tab="macros">MACROS</button>
         <button class="sidebar-tab" data-tab="memory">MEMÓRIA</button>
         <button class="sidebar-tab" data-tab="install">INSTALAR</button>
       </div>
 
       <!-- Aba SKILLS -->
       <div class="sidebar-panel active" id="panelSkills">
+        <div class="skills-search-wrap">
+          <input type="text" id="skillsSearch" class="skills-search" placeholder="🔍 Buscar skill..." autocomplete="off" spellcheck="false" />
+        </div>
         <div id="skillsList" class="skills-list"><div class="skill-item">Carregando...</div></div>
+      </div>
+
+      <!-- Aba MODOS -->
+      <div class="sidebar-panel" id="panelModes">
+        <div class="sidebar-panel-header">
+          <span>Modos do Samuel OS</span>
+          <button class="mem-refresh-btn" id="modesRefreshBtn" title="Atualizar">↻</button>
+        </div>
+        <div id="modesList" class="memory-list"><div class="skill-item">Carregando...</div></div>
+      </div>
+
+      <!-- Aba MACROS (perfis + aliases) -->
+      <div class="sidebar-panel" id="panelMacros">
+        <div class="sidebar-panel-header">
+          <span>Perfis &amp; Aliases</span>
+          <button class="mem-refresh-btn" id="macrosRefreshBtn" title="Atualizar">↻</button>
+        </div>
+        <div id="macrosList" class="memory-list"><div class="skill-item">Carregando...</div></div>
+        <div class="install-form" style="margin-top:10px">
+          <div class="install-label">// NOVO PERFIL / ALIAS</div>
+          <select id="macroKind" class="install-input">
+            <option value="profile">Perfil — "modo X"</option>
+            <option value="alias">Alias — "quando eu disser X"</option>
+          </select>
+          <input id="macroName" class="install-input" type="text" placeholder="nome (ex: trabalho / meu canal)" spellcheck="false" />
+          <input id="macroValue" class="install-input" type="text" placeholder="comando (ex: abre o vscode e o github)" spellcheck="false" />
+          <button class="install-btn" id="macroAddBtn">⚡ SALVAR</button>
+          <div id="macroStatus" class="install-status"></div>
+        </div>
       </div>
 
       <!-- Aba MEMÓRIA -->
@@ -155,88 +201,140 @@
 
   <!-- Modal Configurações -->
   <div class="modal-overlay" id="modalOverlay">
-    <div class="modal">
-      <div class="modal-header">
-        <span>// CONFIGURAÇÕES</span>
+    <div class="modal settings-window">
+      <div class="settings-titlebar">
+        <div class="settings-title-left">
+          <span class="settings-dot red"></span>
+          <span class="settings-dot yellow"></span>
+          <span class="settings-dot green"></span>
+          <span class="settings-title-text">CONFIGURAÇÕES</span>
+        </div>
         <button class="modal-close" id="modalClose">✕</button>
       </div>
-      <div class="modal-body">
-        <label class="modal-label">VOZ DO ASSISTENTE</label>
+
+      <div class="settings-tabs">
+        <button class="settings-tab active" data-tab="voz">🎙 VOZ</button>
+        <button class="settings-tab" data-tab="audio">🔊 ÁUDIO</button>
+        <button class="settings-tab" data-tab="aparencia">🎨 APARÊNCIA</button>
+      </div>
+
+      <div class="settings-content">
+
+        <!-- ABA: VOZ -->
+        <div class="settings-pane active" id="tab-voz">
+          <div class="voice-active-bar" id="voiceActiveBar">
+            <span class="vab-label">VOZ ATIVA</span>
+            <span class="vab-name" id="vabName">JARVIS</span>
+            <span class="vab-engine" id="vabEngine">edge-tts</span>
+          </div>
+          <div class="voice-section-label">PT-BR LOCAL — PIPER (offline, &lt;1s)</div>
         <div class="voice-cards" id="voiceCards">
 
-          <!-- JARVIS -->
+          <div class="voice-card" data-voice="faber">
+            <div class="voice-card-header"><span class="voice-card-name">FABER</span><span class="voice-card-badge offline">OFFLINE</span></div>
+            <p class="voice-card-desc">Voz grave e clara — Piper PT-BR local</p>
+            <div class="voice-card-footer"><span class="voice-engine-tag" style="color:#00ff9d;border-color:#00ff9d44">Piper</span><button class="voice-test-btn" data-voice="faber">&#9654;</button></div>
+          </div>
+
+          <div class="voice-card" data-voice="cadu">
+            <div class="voice-card-header"><span class="voice-card-name">CADU</span><span class="voice-card-badge offline">OFFLINE</span></div>
+            <p class="voice-card-desc">Voz natural e jovem — Piper PT-BR local</p>
+            <div class="voice-card-footer"><span class="voice-engine-tag" style="color:#00ff9d;border-color:#00ff9d44">Piper</span><button class="voice-test-btn" data-voice="cadu">&#9654;</button></div>
+          </div>
+
+          <div class="voice-card" data-voice="jeff">
+            <div class="voice-card-header"><span class="voice-card-name">JEFF</span><span class="voice-card-badge offline">OFFLINE</span></div>
+            <p class="voice-card-desc">Voz firme e profissional — Piper PT-BR local</p>
+            <div class="voice-card-footer"><span class="voice-engine-tag" style="color:#00ff9d;border-color:#00ff9d44">Piper</span><button class="voice-test-btn" data-voice="jeff">&#9654;</button></div>
+          </div>
+
+          <div class="voice-card" data-voice="edresson">
+            <div class="voice-card-header"><span class="voice-card-name">EDRESSON</span><span class="voice-card-badge offline">OFFLINE</span></div>
+            <p class="voice-card-desc">Voz expressiva — Piper PT-BR local</p>
+            <div class="voice-card-footer"><span class="voice-engine-tag" style="color:#00ff9d;border-color:#00ff9d44">Piper</span><button class="voice-test-btn" data-voice="edresson">&#9654;</button></div>
+          </div>
+
+          <div class="voice-section-label" style="margin-top:6px">PT-BR ONLINE — EDGE-TTS (backup, precisa de internet)</div>
+
           <div class="voice-card" data-voice="jarvis">
-            <div class="voice-card-header">
-              <span class="voice-card-name">JARVIS</span>
-              <span class="voice-card-badge online">ONLINE</span>
-            </div>
-            <p class="voice-card-desc">Masculino técnico e autoritário — Microsoft Neural</p>
-            <div class="voice-card-footer">
-              <span class="voice-engine-tag">edge-tts</span>
-              <button class="voice-test-btn" data-voice="jarvis" title="Ouvir amostra">&#9654;</button>
-            </div>
+            <div class="voice-card-header"><span class="voice-card-name">JARVIS</span><span class="voice-card-badge online">ONLINE</span></div>
+            <p class="voice-card-desc">Microsoft Antonio Neural — PT-BR online</p>
+            <div class="voice-card-footer"><span class="voice-engine-tag">edge-tts</span><button class="voice-test-btn" data-voice="jarvis">&#9654;</button></div>
           </div>
 
-          <!-- THALITA -->
-          <div class="voice-card" data-voice="thalita">
-            <div class="voice-card-header">
-              <span class="voice-card-name">THALITA</span>
-              <span class="voice-card-badge online">ONLINE</span>
-            </div>
-            <p class="voice-card-desc">Feminino ultra natural e expressivo — Microsoft Neural</p>
-            <div class="voice-card-footer">
-              <span class="voice-engine-tag">edge-tts</span>
-              <button class="voice-test-btn" data-voice="thalita" title="Ouvir amostra">&#9654;</button>
-            </div>
-          </div>
 
-          <!-- SAMUEL -->
-          <div class="voice-card" data-voice="samuel">
-            <div class="voice-card-header">
-              <span class="voice-card-name">SAMUEL</span>
-              <span class="voice-card-badge offline">OFFLINE</span>
-            </div>
-            <p class="voice-card-desc">Qualidade humana real — XTTS v2 local. Suporta voice cloning.</p>
-            <div class="voice-card-footer">
-              <span class="voice-engine-tag xtts">XTTS v2</span>
-              <button class="voice-test-btn" data-voice="samuel" title="Ouvir amostra">&#9654;</button>
-            </div>
-            <!-- Voice cloning -->
-            <div class="clone-section" id="cloneSection">
-              <div class="clone-status" id="cloneStatus">Sem voz de referencia</div>
-              <label class="clone-upload-btn" for="cloneFileInput" title="Enviar WAV de 6-30s para clonar a voz">
-                Enviar referencia .WAV
-              </label>
-              <input type="file" id="cloneFileInput" accept=".wav,audio/wav" style="display:none">
-            </div>
-          </div>
+          </div><!-- /voice-cards -->
+        </div><!-- /tab-voz -->
 
+        <!-- ABA: ÁUDIO -->
+        <div class="settings-pane" id="tab-audio">
+          <div class="settings-section">
+            <div class="settings-section-title">REPRODUÇÃO</div>
+            <label class="settings-toggle-row">
+              <div class="settings-toggle-info">
+                <span class="settings-toggle-label">Falar respostas</span>
+                <span class="settings-toggle-desc">O assistente fala em voz alta cada resposta</span>
+              </div>
+              <div class="toggle-wrap">
+                <input type="checkbox" id="ttsToggle" class="toggle-input" checked>
+                <span class="toggle-slider"></span>
+              </div>
+            </label>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-title">MICROFONE</div>
+            <select id="micDeviceSelect" class="settings-select">
+              <option value="-1">Padrão do sistema</option>
+            </select>
+            <button class="settings-action-btn" style="margin-top:10px" onclick="openCalibrator()">
+              🎙 Calibrar Microfone
+            </button>
+          </div>
         </div>
 
-        <label class="modal-label" style="margin-top:14px">FALAR RESPOSTAS</label>
-        <label class="toggle-row">
-          <span class="toggle-label">Voz ativa</span>
-          <input type="checkbox" id="ttsToggle" class="toggle-input" checked>
-          <span class="toggle-slider"></span>
-        </label>
+        <!-- ABA: APARÊNCIA -->
+        <div class="settings-pane" id="tab-aparencia">
+          <div class="settings-section">
+            <div class="settings-section-title">TEMA</div>
+            <div class="theme-grid">
+              <button class="theme-card active" data-theme="cyberpunk">
+                <span class="theme-card-preview cyberpunk-prev"></span>
+                <span class="theme-card-name">CYBERPUNK</span>
+              </button>
+              <button class="theme-card" data-theme="matrix">
+                <span class="theme-card-preview matrix-prev"></span>
+                <span class="theme-card-name">MATRIX</span>
+              </button>
+              <button class="theme-card" data-theme="blade">
+                <span class="theme-card-preview blade-prev"></span>
+                <span class="theme-card-name">BLADE</span>
+              </button>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-title">COR PRINCIPAL</div>
+            <div class="color-swatches" id="colorSwatches">
+              <button class="color-swatch active" data-color="orange" style="background:#ff8c00" title="Laranja"></button>
+              <button class="color-swatch" data-color="blue"   style="background:#00aaff" title="Azul"></button>
+              <button class="color-swatch" data-color="purple" style="background:#a855f7" title="Roxo"></button>
+              <button class="color-swatch" data-color="green"  style="background:#00ff9d" title="Verde"></button>
+              <button class="color-swatch" data-color="red"    style="background:#ff3355" title="Vermelho"></button>
+            </div>
+            <div class="color-preview-label" id="colorPreviewLabel">Laranja</div>
+          </div>
 
-        <label class="modal-label" style="margin-top:14px">TEMA</label>
-        <div class="theme-pills">
-          <button class="theme-pill active" data-theme="cyberpunk">CYBERPUNK</button>
-          <button class="theme-pill" data-theme="matrix">MATRIX</button>
-          <button class="theme-pill" data-theme="blade">BLADE</button>
+          <div class="settings-section">
+            <div class="settings-section-title">FUNDO ANIMADO</div>
+            <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:12px">
+              <span>Universo de células vivas <span style="opacity:.6;font-size:12px">— partículas no fundo do chat</span></span>
+              <input type="checkbox" id="cellsBgToggle" checked />
+            </label>
+          </div>
         </div>
 
-        <label class="modal-label" style="margin-top:14px">MICROFONE</label>
-        <select id="micDeviceSelect" class="modal-select">
-          <option value="-1">Padrão do sistema</option>
-        </select>
-        <button class="modal-btn" style="margin-top:8px" onclick="openCalibrator()">
-          🎙 Calibrar Microfone
-        </button>
-      </div>
-    </div>
-  </div>
+      </div><!-- /settings-content -->
+    </div><!-- /settings-window -->
+  </div><!-- /modal-overlay -->
 
   <!-- Modal Calibrador -->
   <div class="modal-overlay" id="calibratorOverlay">
@@ -318,9 +416,17 @@
           <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
         </svg>
       </button>
+      <!-- Botão de confirmar envio — aparece apenas enquanto grava -->
+      <button id="vmConfirmBtn" class="vm-confirm-btn" title="Enviar (Enter)" style="display:none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+      </button>
     </div>
   </div>
 
+  <script src="particles.js"></script>
+  <script src="sfx.js"></script>
   <script src="app.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>

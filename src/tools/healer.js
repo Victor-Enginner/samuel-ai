@@ -79,6 +79,14 @@ export async function healSkill(skillName, args, errorMsg) {
 
   const currentCode = readFileSync(skillPath, 'utf-8');
 
+  // Arquivos grandes não cabem na janela de geração — o LLM devolve código
+  // TRUNCADO que falha no py_compile (e desperdiça uma chamada). Não tenta.
+  const MAX_HEALABLE_CHARS = 6000;
+  if (currentCode.length > MAX_HEALABLE_CHARS) {
+    console.warn(`  [healer] skill "${skillName}" grande demais para auto-correção (${currentCode.length} chars) — pulando.`);
+    return { result: { error: errorMsg }, healed: false };
+  }
+
   console.log(`  [healer] 🩺 tentando auto-corrigir skill "${skillName}"...`);
 
   let fixedCode;
@@ -88,7 +96,7 @@ export async function healSkill(skillName, args, errorMsg) {
       .replace('{error}', errorMsg.slice(0, 400))
       .replace('{code}', currentCode);
 
-    const raw = await callLLMText(prompt, '', 1024);
+    const raw = await callLLMText(prompt, '', 2048);
 
     // Remove blocos de markdown caso o LLM os inclua por hábito
     fixedCode = raw

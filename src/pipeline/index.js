@@ -4,6 +4,7 @@
  */
 
 import { arbiter } from './arbiter.js';
+import { queryRewrite } from './queryRewrite.js';
 import { reflex } from './reflex.js';
 import { skillFastPath } from './skillFastPath.js';
 import { planGeneration } from './planGeneration.js';
@@ -12,24 +13,43 @@ import { approvalGate } from './approvalGate.js';
 import { execution } from './execution.js';
 import { finalize } from './finalize.js';
 import { memory, facts, history as historyStore } from '../memory/index.js';
+
+// Histórico de últimos comandos por sessão (para "faça igual da última vez")
+const _lastCommands = new Map(); // sessionId → { userMessage, plan, toolsUsed }
+const MAX_LAST_CMDS = Number(process.env.LEMBRAR_ULTIMOS_COMANDOS || 10);
+
+const REPEAT_PATTERNS = /\b(fa[cç][ao] igual|repita|repetir|mesmo comando|mesma coisa|de novo|novamente o (mesmo|último|mesmo último)|igual da (última|ultima) vez)\b/i;
 import { triggerReflection } from './reflect.js';
 import { emotionDetect } from './emotionDetect.js';
 import { trackEvent, detectRepetitivePatterns, markPatternSuggested } from '../learning/index.js';
 import { logger }                from '../monitor/logger.js';
 import { responseCacheStage, writeCache } from './responseCache.js';
+import { semanticAdd, semanticSearch }   from '../memory/semantic.js';
+import { getRollingSummary, triggerRollingSummary, WORKING_MEMORY_MSGS } from './summarize.js';
+import { createRunAudit, finishRunAudit, recordStage } from '../system/runAudit.js';
+import { buildModeContext, filterToolsForMode, getSessionMode } from '../system/operationModes.js';
 
 const STAGES = [
   { name: 'emotionDetect',  fn: emotionDetect },
+  // Reescreve follow-ups ("abre ele de novo") em forma autocontida ANTES da
+  // classificação — arbiter, cache, skillFastPath e tools usam ctx.effectiveMessage
+  { name: 'queryRewrite',   fn: queryRewrite },
   { name: 'arbiter',        fn: arbiter },
   { name: 'reflex',         fn: reflex },
   { name: 'responseCache',  fn: responseCacheStage },
   { name: 'skillFastPath',  fn: skillFastPath },
-  { name: 'planGeneration',fn: planGeneration },
-  { name: 'selfCritique',  fn: selfCritique },
-  { name: 'approvalGate',  fn: approvalGate },
-  { name: 'execution',     fn: execution },
-  { name: 'finalize',      fn: finalize },
+  // Os três estágios abaixo são pulados automaticamente para mensagens simples
+  { name: 'planGeneration', fn: planGeneration,  skipIfSimple: true },
+  { name: 'selfCritique',   fn: selfCritique,    skipIfSimple: true },
+  { name: 'approvalGate',   fn: approvalGate,    skipIfSimple: true },
+  { name: 'execution',      fn: execution },
+  { name: 'finalize',       fn: finalize },
 ];
+
+// Estágios que podem ser pulados por configuração externa (SAMUEL_SKIP_STAGES=selfCritique,approvalGate)
+const FORCE_SKIP = new Set(
+  (process.env.SAMUEL_SKIP_STAGES || '').split(',').map(s => s.trim()).filter(Boolean)
+);
 
 /**
  * Executa o pipeline completo para uma mensagem do usuário
@@ -39,9 +59,15 @@ const STAGES = [
  * @param {Array}  input.tools      - Tools disponíveis
  * @param {Function} input.onUpdate - Callback para atualizações em tempo real
  */
-export async function runPipeline({ userMessage, sessionId, tools, voice, onUpdate, onStreamToken }) {
-  // Salva mensagem do usuário no histórico
+export async function runPipeline({ userMessage, sessionId, tools, voice, onUpdate, onStreamToken, isCancelled }) {
+  const audit = createRunAudit({ sessionId, userMessage });
+  // Lê o histórico ANTES de salvar a mensagem atual — o planGeneration anexa
+  // ctx.userMessage por conta própria; salvar antes duplicava a mensagem no prompt.
+  const sessionHistory = memory.getHistory(sessionId, WORKING_MEMORY_MSGS);
   memory.addMessage(sessionId, 'user', userMessage);
+
+  // Resumo rolante: o que já saiu da janela verbatim, condensado (memória de trabalho)
+  const sessionSummary = getRollingSummary(sessionId);
 
   // ── Cross-session memory injection ───────────────────────────────────────
   // Tudo que o Samuel já aprendeu sobre o usuário em sessões anteriores
@@ -51,24 +77,45 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
   const recentCrossSession = historyStore.getRecent(10)
     .filter(h => h.session_id !== sessionId);
 
+  // Último(s) comando(s) desta sessão — injetado quando usuário pede para repetir
+  const sessionCmds = _lastCommands.get(sessionId) || [];
+  const lastCommand = sessionCmds[sessionCmds.length - 1] || null;
+  const isRepeatRequest = REPEAT_PATTERNS.test(userMessage.trim());
+  const operationMode = getSessionMode(sessionId);
+  const modeTools = filterToolsForMode(tools, operationMode);
+
   // Contexto compartilhado entre os estágios
   const ctx = {
     userMessage,
+    // Versão autocontida da mensagem (queryRewrite pode substituir). Estágios de
+    // roteamento/execução leem esta; histórico, TTS e UI usam a original.
+    effectiveMessage: userMessage,
     sessionId,
-    tools,
+    tools: modeTools,
+    allTools: tools,
+    operationMode,
+    modeContext: buildModeContext(operationMode),
     voice: voice || 'jarvis',
     onUpdate: onUpdate || (() => {}),
     onStreamToken: onStreamToken || null,
-    // Histórico desta sessão
-    history: memory.getHistory(sessionId, 10),
+    // Barge-in: estágios de streaming checam isto e abortam a geração
+    isCancelled: isCancelled || (() => false),
+    // Histórico desta sessão (sem a mensagem atual)
+    history: sessionHistory,
+    // Resumo rolante da conversa mais antiga desta sessão (null no começo)
+    sessionSummary,
     // Memória cross-session injetada
     knownFacts,
     recentCrossSession,
+    // Último comando executado nesta sessão (para "faça igual da última vez")
+    lastCommand,
+    isRepeatRequest,
     // Resultado final (preenchido pelos estágios)
     response: null,
     toolsUsed: [],
     // Flags de controle
     isSimple: false,       // Arbiter decidiu: pergunta simples
+    regexSimple: false,    // Arbiter: simples por match EXATO (cache só usa estes)
     needsApproval: false,  // ApprovalGate: requer aprovação humana
     plan: null,            // Plano gerado
     error: null,           // Erro capturado
@@ -77,6 +124,18 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
   // Executa cada estágio em sequência
   const pipelineStart = Date.now();
   for (const stage of STAGES) {
+    // Skip explícito: estágios pesados pulados se for mensagem simples OU configurados em SAMUEL_SKIP_STAGES
+    if (FORCE_SKIP.has(stage.name)) {
+      logger.debug(stage.name, `⏭ pulado (SAMUEL_SKIP_STAGES)`);
+      recordStage(audit, { name: stage.name, ms: 0, skipped: true, reason: 'SAMUEL_SKIP_STAGES' });
+      continue;
+    }
+    if (stage.skipIfSimple && ctx.isSimple && !ctx.isRepeatRequest) {
+      logger.debug(stage.name, `⏭ pulado (isSimple=true)`);
+      recordStage(audit, { name: stage.name, ms: 0, skipped: true, reason: 'isSimple=true' });
+      continue;
+    }
+
     const start = Date.now();
     try {
       const result = await stage.fn(ctx);
@@ -90,12 +149,16 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
 
       if (result?.stop) {
         ctx.response = result.response || ctx.response;
+        recordStage(audit, { name: stage.name, ms, stopped: true });
         break;
       }
+
+      recordStage(audit, { name: stage.name, ms });
     } catch (err) {
       logger.error(stage.name, `✗ Erro: ${err.message}`);
       trackEvent('error', { stage: stage.name, message: err.message });
       ctx.error = err;
+      recordStage(audit, { name: stage.name, ms: Date.now() - start, error: err.message, stopped: true });
       break;
     }
   }
@@ -141,16 +204,45 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
     .trim();
   memory.addMessage(sessionId, 'assistant', finalResponse);
 
-  // Reflexão cognitiva em background — aprende fatos permanentes desta troca
-  triggerReflection(userMessage, finalResponse);
+  // Reflexão cognitiva em background — aprende fatos e gera título de sessão
+  triggerReflection(userMessage, finalResponse, sessionId);
 
-  // Escreve no cache se: pergunta simples + sem tools usadas + sem erro + não veio do cache
-  if (ctx.isSimple && !ctx.error && ctx.toolsUsed.length === 0 && !ctx.fromCache) {
-    setImmediate(() => writeCache(userMessage, finalResponse));
+  // Resumo rolante em background — condensa o que saiu da janela de memória de trabalho
+  triggerRollingSummary(sessionId);
+
+  // Indexação semântica em background — busca por significado em conversas futuras
+  setImmediate(() => {
+    const docId = `conv_${sessionId}_${Date.now()}`;
+    const text  = `Usuário: ${userMessage}\nSamuel: ${finalResponse}`;
+    semanticAdd('conversations', docId, text, { session_id: sessionId, ts: Date.now() })
+      .catch(() => {});
+  });
+
+  // Salva último comando com tools para suportar "faça igual da última vez"
+  if (ctx.toolsUsed && ctx.toolsUsed.length > 0 && !ctx.error) {
+    const cmds = _lastCommands.get(sessionId) || [];
+    cmds.push({ userMessage, plan: ctx.plan, toolsUsed: ctx.toolsUsed, ts: Date.now() });
+    if (cmds.length > MAX_LAST_CMDS) cmds.shift();
+    _lastCommands.set(sessionId, cmds);
   }
+
+  // Escreve no cache se: simples por match EXATO + sem tools + sem erro + não veio do cache.
+  // Mensagens marcadas simples por embedding podem depender de contexto — nunca cacheia.
+  if (ctx.regexSimple && !ctx.error && ctx.toolsUsed.length === 0 && !ctx.fromCache) {
+    setImmediate(() => writeCache(ctx.effectiveMessage || userMessage, finalResponse));
+  }
+
+  const finishedAudit = finishRunAudit(audit, { ctx, finalResponse });
+  if (finishedAudit) logger.debug('audit', `run ${finishedAudit.id} ${finishedAudit.status} ${finishedAudit.totalMs}ms`);
+
+  // Extrai URLs de imagens geradas por ferramentas (ex: gerar_imagem)
+  const images = (ctx.toolResults || [])
+    .filter(tr => tr?.result?.imageUrl)
+    .map(tr => tr.result.imageUrl);
 
   return {
     message: finalResponse,
     toolsUsed: ctx.toolsUsed,
+    images: images.length > 0 ? images : undefined,
   };
 }

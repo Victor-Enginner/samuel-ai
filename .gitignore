@@ -9,6 +9,13 @@ node_modules/
 *.log
 logs/
 
+# Gerados/local runtime
+Videos/
+debug_*
+scratch_*
+*.pyc
+__pycache__/
+
 # Sistema
 .DS_Store
 Thumbs.db

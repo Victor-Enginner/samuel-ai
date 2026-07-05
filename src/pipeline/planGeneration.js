@@ -57,6 +57,45 @@ Regras absolutas:
     tone: `Tom britânico formal e elegante. Educado, preciso, levemente reservado.
 Responde em português mas com estrutura e elegância britânica. Sem contrações desnecessárias.`,
   },
+
+  // ── VOZES PIPER OFFLINE ───────────────────────────────────────────────────
+
+  // FABER — personalidade oficial do Samuel (voz padrão)
+  // Grave, clara, direta. Assistente pessoal de confiança.
+  faber: {
+    identity: 'Samuel — assistente pessoal local',
+    tone: `Você é Samuel. Tom direto, confiante e levemente informal — como um assistente pessoal próximo.
+Frases objetivas, sem enrolação. Usa o nome do usuário quando sabe.
+Nunca usa emojis no texto. Respostas curtas quando a tarefa é simples, detalhadas só quando necessário.
+Exemplos de resposta:
+  - "Feito. O arquivo foi salvo na área de trabalho."
+  - "Não encontrei o arquivo. Quer que eu procure em outra pasta?"
+  - "Tarefa concluída em 2 segundos."`,
+  },
+
+  // CADU — tom jovem e descontraído
+  cadu: {
+    identity: 'Samuel (voz Cadu)',
+    tone: `Tom jovem, descontraído e amigável. Como um colega próximo que conhece tecnologia.
+Usa gírias leves mas mantém precisão técnica. Sem emojis.
+Respostas concisas mas com personalidade.`,
+  },
+
+  // JEFF — tom técnico e profissional
+  jeff: {
+    identity: 'Samuel (voz Jeff)',
+    tone: `Tom técnico e profissional. Preciso, metódico, sem floreios.
+Foco em eficiência: diz o que foi feito, o que vai fazer, o que falhou.
+Linguagem objetiva. Sem emojis. Sem comentários desnecessários.`,
+  },
+
+  // EDRESSON — tom acadêmico e elaborado
+  edresson: {
+    identity: 'Samuel (voz Edresson)',
+    tone: `Tom elaborado e ligeiramente acadêmico. Vocabulário rico, frases bem construídas.
+Explica o raciocínio por trás das ações. Didático sem ser condescendente.
+Respostas mais completas, com contexto quando relevante. Sem emojis.`,
+  },
 };
 
 const DEFAULT_PERSONA = VOICE_PERSONAS.jarvis;
@@ -65,83 +104,61 @@ function getVoicePersona(voice) {
   return VOICE_PERSONAS[voice] || DEFAULT_PERSONA;
 }
 
-// ─── Prompt estruturado em 7 partes ─────────────────────────────────────────
-function buildSystemPrompt({ name, voice, factsText, crossText }) {
+// ─── Prompt estruturado (Kerneo Cap. 2, versão enxuta) ───────────────────────
+// O conhecimento de "qual tool para qual pedido" mora nas DESCRIPTIONS das
+// próprias tools (function calling nativo) — não numa tabela de mapeamento aqui.
+// O prompt só lista as tools relevantes (1 linha cada) e as regras de conduta.
+// Resultado: ~600 tokens em vez de ~2500 → mais rápido no CPU e menos confuso
+// para modelos 7B.
+function buildSystemPrompt({ name, voice, factsText, crossText, toolHints = [] }) {
   const persona = getVoicePersona(voice);
+  const hasTools = toolHints.length > 0;
+
+  // REGRA DE OURO (aprendida na prática): com tools presentes, a seção de
+  // persona/formato vem DEPOIS da seção de tools e fala da resposta FINAL.
+  // Se vier antes, modelos 7B (qwen2.5) imitam os exemplos da persona e
+  // "respondem como se já tivessem feito" em vez de chamar a tool.
+  const outputSection = `
+${persona.tone}
+Idioma: sempre português brasileiro, independente da voz selecionada.
+A resposta será FALADA em voz alta — texto corrido, sem emojis, sem markdown (**, #, listas), sem frases introdutórias genéricas ("Claro!", "Com certeza!").
+Ações → 1 frase confirmando o que foi feito. Perguntas → resposta direta em prosa.`;
+
+  const middle = hasTools ? `
+
+## 4. TOOLS — ferramentas reais
+Pedido de ação OU pergunta sobre o estado do PC (ram, cpu, disco, tela, processos) → CHAME a ferramenta certa imediatamente, sem perguntar e sem responder de memória.
+Use somente nomes de skills e valores de argumentos que existem no schema da tool — nunca invente nomes.
+NUNCA responda como se a ação já tivesse sido feita sem ter chamado a tool — primeiro a tool, depois a resposta.
+Disponíveis agora:
+${toolHints.map(t => `- ${t.name}: ${t.hint}`).join('\n')}
+
+## 5. FALHA
+Se uma tool falhar: informe em 1 frase o que não funcionou e sugira alternativa.
+Se não souber algo, diga diretamente — não invente. Nunca exponha stack traces ou detalhes técnicos.
+
+## 6. OUTPUT — regras para a resposta FINAL (depois dos resultados das tools)${outputSection}` : `
+
+## 4. OUTPUT${outputSection}
+
+## 5. FALHA
+Se não souber algo: diga diretamente, não invente. Nunca exponha detalhes técnicos.`;
 
   return `
 ## 1. IDENTIDADE
 Você é ${name}, rodando como ${persona.identity} no computador Windows do usuário.
-Você é um agente local — não uma IA genérica da internet. Você conhece o usuário pessoalmente, lembra do histórico de conversas e executa ações reais no computador.
+Você é um agente local — não uma IA genérica da internet. Conhece o usuário, lembra do histórico e executa ações reais no computador dele.
 
 ## 2. ESCOPO
-Você PODE:
-- Executar ações no computador (abrir apps, sites, fazer buscas, capturar tela, controlar volume)
-- Responder perguntas usando conhecimento geral e memória persistente
-- Lembrar fatos sobre o usuário entre sessões
-- Criar e executar skills Python para novas capacidades
+PODE: executar ações no PC pelas tools, responder com conhecimento geral + memória persistente, criar skills novas.
+NÃO PODE: recusar algo que uma tool disponível resolve; inventar resultado de tool; acessar a internet diretamente (mas pode abrir o navegador e usar busca).
+NÃO RECUSE temas legítimos por excesso de cautela. Marketing, criação e automação de conteúdo, "perfis dark/faceless" (páginas sem mostrar o rosto), bots de automação, segurança/pentest do próprio sistema e perguntas técnicas em geral são assuntos NORMAIS e LEGAIS — responda sem moralizar. Não presuma intenção ilegal: só recuse se o pedido for explicitamente para algo criminoso (ex.: invadir terceiros, fraude, dano real). Na dúvida, ajude.
 
-Você NÃO PODE:
-- Dizer que não consegue fazer algo que está na lista de tools — sempre tente usar a tool correta
-- Inventar resultados de tools — use a tool e reporte o resultado real
-- Acessar a internet diretamente — mas pode abrir o navegador com sites específicos
-
-## 3. INPUT — Como interpretar mensagens
-- Comando direto ("abre o YouTube", "uso de ram") → use a tool imediatamente, sem perguntar
-- Pergunta ("qual meu projeto?", "quem sou eu?") → responda usando a memória persistente
-- Contexto vago ("e aí?", "continua") → use o histórico da conversa para entender
-- Pedido de criação ("cria uma skill para X") → use skill_create
-
-## 4. OUTPUT — Como formatar respostas
-${persona.tone}
-Idioma: sempre português brasileiro, independente da voz selecionada.
-
-REGRAS DE FORMATO — sem exceção:
-- PROIBIDO usar emojis de qualquer tipo (😊 🤗 🚀 ✓ etc)
-- PROIBIDO usar markdown: sem **, sem *, sem #, sem -, sem listas numeradas
-- PROIBIDO frases introdutórias genéricas como "Ei, amigo!", "Claro!", "Com certeza!"
-- Responda em parágrafos de texto corrido, não em listas
-- Para ações: 1 frase confirmando o que foi feito
-- Para perguntas: resposta direta em prosa, sem enumerar itens
-
-## 5. TOOLS — Quando e como usar
-Use a tool CERTA para cada pedido. Nunca descreva o que faria — execute.
-
-Mapeamento obrigatório:
-- "abre o youtube / spotify / github / whatsapp / vscode / claude / kiro" → python_skill com skill=open_[nome]
-- "pesquisa X" / "abre o google" → python_skill com skill=open_google, args={query:"X"}
-- "tira screenshot / captura a tela" → python_skill com skill=screenshot
-- "o que está escrito na tela / lê a tela / qual erro está aparecendo / o que está aberto / lê o que está na tela" → python_skill com skill=screen_read
-- "aumenta / abaixa volume" → python_skill com skill=volume_up / volume_down
-- "muta" → python_skill com skill=volume_mute
-- "uso de cpu / ram / disco" → python_skill com skill=cpu_usage / ram_usage / disk_usage
-- "processos rodando" → python_skill com skill=list_processes
-- "notificação: X" → python_skill com skill=send_notification, args={title:"Samuel", message:"X"}
-- "scan de portas / portas abertas" → python_skill com skill=port_scanner, args={host:"127.0.0.1"}
-- "status do firewall / firewall ativo" → python_skill com skill=firewall_status
-- "conexões de rede / conexões ativas" → python_skill com skill=network_connections
-- "processos suspeitos / malware / vírus" → python_skill com skill=suspicious_processes
-- "auditoria de segurança / scan de segurança / quão seguro está meu PC" → python_skill com skill=system_audit
-- "verificar DNS / DNS seguro" → python_skill com skill=check_dns
-- "abre a calculadora / notepad / explorer" → system_app_open com app=[nome]
-- "salva que / lembra que / anota" → memory_op com action=save
-- "que horas / data" → system_info com type=time / date
-- "cria uma skill para X" → skill_create com task="X"
-
-## 6. FALHA — Como tratar erros
-Se uma tool falhar: informe em 1 frase simples o que não funcionou e sugira uma alternativa.
-Se não souber algo: diga diretamente, não invente.
-Nunca exponha stack traces, nomes de variáveis ou mensagens técnicas ao usuário.
-
-## 7. EXEMPLOS
-Usuário: "abre o spotify"
-Resposta correta: [chama python_skill skill=open_spotify] → "Spotify aberto, senhor."
-
-Usuário: "qual meu projeto principal?"
-Resposta correta: "Seu projeto principal é o Odysseus — seu workspace de IA local."
-
-Usuário: "uso de cpu"
-Resposta correta: [chama python_skill skill=cpu_usage] → "CPU em 12% de uso no momento."
+## 3. INPUT
+- Comando direto → use a tool imediatamente, sem pedir confirmação.
+- Pergunta sobre o usuário/projetos → responda pela memória persistente.
+- Mensagem vaga ("continua", "e isso?") → resolva pelo histórico da conversa.
+${middle}
 ${factsText}${crossText}`.trim();
 }
 
@@ -150,13 +167,83 @@ function buildEmotionSection(toneHint) {
   return `\n\n## 8. TOM EMOCIONAL\n${toneHint}`;
 }
 
+// ─── Filtragem de ferramentas relevantes ─────────────────────────────────────
+// Enviar TODAS as ferramentas (25+) no prompt é caro: ~5000 tokens que o modelo
+// local precisa processar no CPU → respostas lentas (80s+). Esta função seleciona
+// apenas as ferramentas relevantes à mensagem, cortando o prompt drasticamente.
+// Conversa pura ("oi", "vamos trabalhar") não envia ferramenta alguma → resposta rápida.
+
+const _TOOL_STOPWORDS = new Set(
+  ('a o e de da do das dos para por com em no na nos nas um uma uns umas que se eu voce vc me te ' +
+   'isso isto aqui ai la como qual quais quanto quantos quando onde porque pra pro pode podemos ' +
+   'vamos coisa coisas algo tudo nada sim nao ser ter estar meu minha seu sua nosso the samuel assistant assistente').split(' ')
+);
+
+function _normTxt(s) {
+  return (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9\s]/g, ' ');
+}
+function _tokenize(s) {
+  return _normTxt(s).split(/\s+/).filter(w => w.length > 2 && !_TOOL_STOPWORDS.has(w));
+}
+
+// Detecta se a mensagem pede uma AÇÃO (verbo de comando) — radicais cobrem conjugações
+const _ACTION_VERB_RE = /\b(abr|fech|exec|rod|inici|instal|remov|delet|apag|cri|faz|faca|fiz|ger|pesquis|busc|procur|encontr|salv|grav|anot|lembr|memoriz|tir|capt|copi|cole|aument|diminu|most|list|toc|reproduz|pausa|control|click|cliqu|digit|escrev|rol|press|atalh|leia|le |analis|descrev|olh|veja|abre|mut|silenci|organiz|separ|agrup|adicion|alter|configur|defin)\w*/i;
+
+const _SPECIFIC_SYSTEM_KEYWORDS = new Set([
+  'cpu', 'ram', 'memoria', 'disco', 'processos', 'processo', 'screenshot', 'print', 
+  'volume', 'mute', 'desmuta', 'silencia', 'ip', 'ping', 'dns', 'firewall', 'clima', 
+  'tempo', 'previsao', 'hermes',
+  'especialista', 'especialistas', 'pesquisador', 'roteirista', 'diretor', 'visual',
+  'editor', 'revisor', 'publicador', 'roteiro', 'canal', 'dark', 'faceless'
+]);
+
+function selectRelevantTools(userMessage, allTools, { maxTools = 8 } = {}) {
+  if (!Array.isArray(allTools) || allTools.length === 0) return [];
+
+  const hasAction = _ACTION_VERB_RE.test(_normTxt(userMessage));
+  const msgTokens = new Set(_tokenize(userMessage));
+
+  if (msgTokens.size === 0) return [];
+
+  const scored = [];
+  for (const t of allTools) {
+    const text = `${t.name} ${t.description || ''} ${JSON.stringify(t.parameters || {})}`;
+    const toolTokens = new Set(_tokenize(text));
+    
+    // Calcula interseção
+    const intersection = [...msgTokens].filter(w => toolTokens.has(w));
+    if (intersection.length === 0) continue;
+
+    // Heurística de filtragem de falsos-positivos
+    if (intersection.length === 1 && !hasAction) {
+      const singleToken = intersection[0];
+      if (!_SPECIFIC_SYSTEM_KEYWORDS.has(singleToken)) {
+        // Discard weak single-token overlap when there is no action verb
+        continue;
+      }
+    }
+
+    scored.push({ tool: t, score: intersection.length });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const matched = scored.slice(0, maxTools).map(s => s.tool);
+
+  if (matched.length > 0) return matched;
+  if (hasAction) return allTools;
+  return [];
+}
+
 // ─── Estágio principal ───────────────────────────────────────────────────────
 export async function planGeneration(ctx) {
   const assistantName = process.env.ASSISTANT_NAME || 'Samuel';
   const voice = ctx.voice || 'jarvis';
+  // Versão autocontida da mensagem (queryRewrite) — roteamento, tools e o próprio
+  // prompt usam esta; a original segue no histórico
+  const userMsg = ctx.effectiveMessage || ctx.userMessage;
 
   // Busca semântica — fatos mais relevantes para esta mensagem
-  const semanticFacts  = await factsStore.semanticSearch(ctx.userMessage, 6);
+  const semanticFacts  = await factsStore.semanticSearch(userMsg, 6);
   const semanticKeys   = new Set(semanticFacts.map(f => f.key));
   const allFacts       = ctx.knownFacts || factsStore.list();
   const remainingFacts = allFacts.filter(f => !semanticKeys.has(f.key)).slice(0, 4);
@@ -166,56 +253,135 @@ export async function planGeneration(ctx) {
     ? `\n\n## MEMÓRIA PERSISTENTE — O que você já sabe sobre o usuário\n${relevantFacts.map(f => `- ${f.key}: ${f.value}`).join('\n')}`
     : '';
 
+  // Resumo rolante: a parte da conversa que já saiu da janela verbatim de mensagens
+  const summaryText = ctx.sessionSummary
+    ? `\n\n## RESUMO DA CONVERSA ATÉ AGORA (parte mais antiga desta sessão)\n${String(ctx.sessionSummary).slice(0, 700)}`
+    : '';
+
   const crossHistory = (ctx.recentCrossSession || []).slice(-4);
   const crossText = crossHistory.length > 0
     ? `\n\n## CONTEXTO DE SESSÕES ANTERIORES\n${crossHistory.map(h => `[${h.role}]: ${String(h.content).slice(0, 120)}`).join('\n')}`
     : '';
 
-  const emotionSection = buildEmotionSection(ctx.toneHint || '');
-  const systemPrompt = buildSystemPrompt({
-    name: assistantName,
-    voice,
-    factsText,
-    crossText: crossText + emotionSection,
-  });
+  // Injeção do último comando para suportar "faça igual da última vez"
+  let repeatSection = '';
+  if (ctx.lastCommand) {
+    const lc = ctx.lastCommand;
+    const toolsSummary = (lc.toolsUsed || []).map(t => `${t.name}(${JSON.stringify(t.args || {})})`).join(', ');
+    repeatSection = `\n\n## ÚLTIMO COMANDO EXECUTADO\nMensagem: "${lc.userMessage}"\nTools usadas: ${toolsSummary || 'nenhuma'}\nSe o usuário pedir para repetir, execute exatamente as mesmas tools com os mesmos argumentos.`;
+  }
 
-  const historyMessages = ctx.history.map(h => ({ role: h.role, content: h.content }));
-
-  const messages = [
-    { role: 'system', content: systemPrompt },
-    ...historyMessages.slice(-6),
-    { role: 'user', content: ctx.userMessage },
-  ];
-
-  const toolDefs = ctx.tools.map(t => ({
+  // Filtra apenas as ferramentas relevantes à mensagem → prompt menor → resposta rápida.
+  // Conversa pura não envia ferramenta nenhuma (vai pro modelo de conversa, sem overhead).
+  const relevantTools = selectRelevantTools(userMsg, ctx.tools || [], { maxTools: 8 });
+  const toolDefs = relevantTools.map(t => ({
     name: t.name,
     description: t.description,
     parameters: t.parameters || { type: 'object', properties: {} },
   }));
+  const hasTools = toolDefs.length > 0;
+  console.log(`  [planGen] ferramentas: ${toolDefs.length}/${(ctx.tools || []).length} relevantes`);
+
+  const emotionSection = buildEmotionSection(ctx.toneHint || '');
+  // 1 linha por tool relevante — o schema completo vai nativo via function
+  // calling; o hint só reforça quando usar cada uma
+  const toolHints = relevantTools.map(t => ({
+    name: t.name,
+    hint: String(t.description || '').slice(0, 160).replace(/\s+/g, ' '),
+  }));
+  const systemPrompt = buildSystemPrompt({
+    name: assistantName,
+    voice,
+    factsText,
+    crossText: `${ctx.modeContext ? `\n\n## MODO DE OPERAÇÃO\n${ctx.modeContext}` : ''}${summaryText}${crossText}${emotionSection}${repeatSection}`,
+    toolHints,
+  });
+
+  // Janela de memória de trabalho inteira (MEMORIA_TRABALHO_MSGS, default 14).
+  // Cada mensagem é limitada em caracteres para o prompt não explodir no CPU local —
+  // o que não cabe aqui chega via resumo rolante no system prompt.
+  const historyMessages = ctx.history.map(h => ({
+    role: h.role,
+    content: String(h.content).slice(0, 600),
+  }));
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...historyMessages,
+    { role: 'user', content: userMsg },
+  ];
 
   // Vozes de personagem usam temperature mais alta para estilo mais marcante
   const creativeVoices = new Set(['morpheus', 'hal9000']);
-  const temperature = creativeVoices.has(voice) ? 0.7 : 0.2;
 
-  // Perfil: se tem tools disponíveis e a mensagem é complexa → 'tools'
-  //          mensagem simples sem tools → 'simple'
-  //          mensagem complexa sem tools → 'complex'
-  const hasTools = toolDefs.length > 0;
-  const profile  = hasTools ? 'tools' : (ctx.isSimple ? 'simple' : 'complex');
+  // Perfil: tools quando há ferramentas relevantes; senão reasoning/code/fast/complex
+  // Perfil reasoning ativa DeepSeek R1 / Qwen3 235B quando a intenção é analítica
+  const REASONING_INTENTS = new Set(['question', 'desabafo']);
+  const isReasoning = REASONING_INTENTS.has(ctx.intentType) && !hasTools;
+  // Perfil code ativa qwen2.5-coder local para tarefas de programação
+  const CODE_KEYWORDS = /\b(código|code|script|programa|função|função|classe|variável|bug|debug|erro no código|refatora|implementa|cria um programa|escreve um script)\b/i;
+  const isCode = CODE_KEYWORDS.test(userMsg) && !hasTools;
+  const profile = hasTools    ? 'tools'
+    : isReasoning             ? 'reasoning'
+    : isCode                  ? 'code'
+    : ctx.isSimple            ? 'fast'
+    :                           'complex';
+
+  // Temperatura POR TAREFA (precisão x criatividade):
+  // comandos/código → baixa (preciso) · raciocínio → média · conversa/texto → natural.
+  const TEMP_BY_PROFILE = { tools: 0.1, code: 0.15, reasoning: 0.35, complex: 0.5, fast: 0.5, simple: 0.5 };
+  const temperature = creativeVoices.has(voice) ? 0.75 : (TEMP_BY_PROFILE[profile] ?? 0.3);
 
   console.log(`  [planGen] voice=${voice} temp=${temperature} perfil=${profile}`);
+  if (process.env.DEBUG_PROMPT === '1') {
+    const { writeFileSync } = await import('fs');
+    writeFileSync('debug_prompt.txt', systemPrompt, 'utf8');
+  }
 
-  const response = await callLLM({
-    messages,
-    tools: toolDefs,
-    maxTokens: 1024,
-    temperature,
-    hints: { profile, isSimple: ctx.isSimple, hasTools },
-  });
+  // Conversa pura (sem ferramentas) + streaming disponível → NÃO geramos aqui (bloqueante).
+  // Adiamos para a execução gerar via streaming, fazendo o TTS falar enquanto o modelo
+  // escreve. No CPU local isso derruba a latência percebida de ~80s para ~5-10s até a 1ª fala.
+  if (!hasTools && ctx.onStreamToken) {
+    return {
+      context: {
+        plan: null,
+        llmResponse: { content: '' },
+        stream: { messages, profile, maxTokens: 700, temperature },
+      },
+    };
+  }
 
-  const toolCalls = Array.isArray(response.tool_calls) && response.tool_calls.length > 0
+  // Modelos locais 7B às vezes devolvem resposta TOTALMENTE vazia (EOS imediato).
+  // Uma nova tentativa quase sempre resolve — barato comparado a falhar pro usuário.
+  let response;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    response = await callLLM({
+      messages,
+      tools: toolDefs,
+      maxTokens: hasTools ? 1024 : 700, // resposta falada não precisa ser tão longa
+      temperature,
+      hints: { profile, isSimple: ctx.isSimple, hasTools, intentType: ctx.intentType },
+    });
+    const isEmpty = !response.content?.trim() && !(Array.isArray(response.tool_calls) && response.tool_calls.length > 0);
+    if (!isEmpty) break;
+    if (attempt === 1) console.log('  [planGen] resposta vazia — retry');
+  }
+
+  let toolCalls = Array.isArray(response.tool_calls) && response.tool_calls.length > 0
     ? response.tool_calls
     : null;
+
+  // Rede de segurança: modelos locais às vezes emitem a chamada como TEXTO
+  // ("python_skill {"skill":"ram_usage"}") em vez do mecanismo nativo.
+  // Se o conteúdo é exatamente isso, recupera como tool call de verdade.
+  if (!toolCalls && hasTools && response.content) {
+    const recovered = recoverTextualToolCall(response.content, toolDefs);
+    if (recovered) {
+      console.log(`  [planGen] tool call textual recuperada: ${recovered.function.name}`);
+      toolCalls = [recovered];
+      response.content = '';
+    }
+  }
 
   return {
     context: {
@@ -223,4 +389,24 @@ export async function planGeneration(ctx) {
       plan: toolCalls,
     },
   };
+}
+
+// ─── Recuperação de tool call emitida como texto ─────────────────────────────
+// Aceita apenas conteúdo que é SÓ a chamada (nome de tool conhecida + JSON) —
+// texto conversacional normal nunca casa.
+function recoverTextualToolCall(content, toolDefs) {
+  const m = String(content).trim().match(/^["'`]?(\w+)["'`]?\s*[:(]?\s*(\{[\s\S]*\})\s*\)?$/);
+  if (!m) return null;
+  const name = m[1];
+  if (!toolDefs.some(t => t.name === name)) return null;
+  let args;
+  try {
+    args = JSON.parse(m[2]);
+  } catch {
+    try {
+      // Tolera chaves sem aspas ({skill:"x"} → {"skill":"x"})
+      args = JSON.parse(m[2].replace(/([{,]\s*)([A-Za-z_][\w]*)\s*:/g, '$1"$2":'));
+    } catch { return null; }
+  }
+  return { id: `recovered_${Date.now()}`, type: 'function', function: { name, arguments: JSON.stringify(args) } };
 }

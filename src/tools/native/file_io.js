@@ -1,84 +1,196 @@
 /**
  * Tool: file_io
- * Lê, cria e lista arquivos simples
+ * Operações completas em arquivos e pastas do usuário.
+ * Ações: read, write, append, list, delete, copy, move, search, info
  */
 
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'fs';
-import { join, dirname } from 'path';
+import {
+  readFileSync, writeFileSync, appendFileSync, readdirSync,
+  existsSync, unlinkSync, copyFileSync, renameSync, statSync, mkdirSync,
+} from 'fs';
+import { join, basename, extname, dirname as pathDirname } from 'path';
 import os from 'os';
 
-// Diretório base seguro — só opera dentro da pasta do usuário
-const SAFE_BASE = os.homedir();
+const HOME = os.homedir();
+
+// Aliases para pastas conhecidas
+const FOLDER_ALIASES = {
+  'desktop':          join(HOME, 'Desktop'),
+  'área de trabalho': join(HOME, 'Desktop'),
+  'area de trabalho': join(HOME, 'Desktop'),
+  'downloads':        join(HOME, 'Downloads'),
+  'documentos':       join(HOME, 'Documents'),
+  'documents':        join(HOME, 'Documents'),
+  'imagens':          join(HOME, 'Pictures'),
+  'pictures':         join(HOME, 'Pictures'),
+  'músicas':          join(HOME, 'Music'),
+  'musicas':          join(HOME, 'Music'),
+  'vídeos':           join(HOME, 'Videos'),
+  'videos':           join(HOME, 'Videos'),
+};
 
 function safePath(filePath) {
-  // Se não tem caminho, usa Desktop
+  if (!filePath) return join(HOME, 'Desktop');
+  const lower = filePath.toLowerCase().trim();
+  if (FOLDER_ALIASES[lower]) return FOLDER_ALIASES[lower];
+  // Sem separador de diretório → coloca no Desktop
   if (!filePath.includes('/') && !filePath.includes('\\')) {
-    return join(os.homedir(), 'Desktop', filePath);
+    return join(HOME, 'Desktop', filePath);
   }
   return filePath;
 }
 
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
 export default {
   name: 'file_io',
-  description: 'Lê, cria ou lista arquivos de texto simples no computador do usuário',
+  description: 'Operações em arquivos e pastas: ler, criar, editar, listar, deletar, copiar, mover, buscar conteúdo, ver informações. Exemplos: "leia o arquivo notas.txt", "liste a pasta Downloads", "procure a palavra reunião no arquivo ata.txt"',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['read', 'write', 'list'],
-        description: 'Ação: read (ler arquivo), write (criar/escrever), list (listar pasta)',
+        enum: ['read', 'write', 'append', 'list', 'delete', 'copy', 'move', 'search', 'info'],
+        description: 'read=ler, write=criar/sobrescrever, append=adicionar ao final, list=listar pasta, delete=apagar, copy=copiar, move=mover/renomear, search=buscar texto no arquivo, info=tamanho/data',
       },
-      path: {
-        type: 'string',
-        description: 'Caminho do arquivo ou pasta. Se omitido, usa o Desktop.',
-      },
-      content: {
-        type: 'string',
-        description: 'Conteúdo para escrever no arquivo (apenas para action=write)',
-      },
+      path: { type: 'string', description: 'Caminho do arquivo ou pasta' },
+      dest: { type: 'string', description: 'Destino (para copy e move)' },
+      content: { type: 'string', description: 'Conteúdo para write/append' },
+      query: { type: 'string', description: 'Texto para buscar (action=search)' },
     },
     required: ['action'],
   },
 
-  async execute({ action, path: filePath, content }) {
+  async execute({ action, path: filePath, dest, content, query }) {
     switch (action) {
+
       case 'read': {
-        const p = safePath(filePath || '');
+        const p = safePath(filePath);
         if (!existsSync(p)) return { error: `Arquivo não encontrado: ${p}` };
         try {
           const text = readFileSync(p, 'utf-8');
-          return { success: true, path: p, content: text.slice(0, 5000) }; // limita 5KB
-        } catch (err) {
-          return { error: `Erro ao ler arquivo: ${err.message}` };
-        }
+          const truncated = text.length > 8000;
+          return { success: true, path: p, content: text.slice(0, 8000), truncated, chars: text.length };
+        } catch (err) { return { error: `Erro ao ler: ${err.message}` }; }
       }
 
       case 'write': {
         if (!filePath) return { error: 'Forneça o caminho do arquivo.' };
-        if (!content) return { error: 'Forneça o conteúdo para escrever.' };
+        if (content === undefined || content === null) return { error: 'Forneça o conteúdo.' };
         const p = safePath(filePath);
         try {
+          mkdirSync(pathDirname(p), { recursive: true });
           writeFileSync(p, content, 'utf-8');
-          return { success: true, path: p, message: `Arquivo salvo em ${p}` };
-        } catch (err) {
-          return { error: `Erro ao salvar arquivo: ${err.message}` };
-        }
+          return { success: true, path: p, message: `Arquivo salvo: ${p}` };
+        } catch (err) { return { error: `Erro ao salvar: ${err.message}` }; }
+      }
+
+      case 'append': {
+        if (!filePath) return { error: 'Forneça o caminho do arquivo.' };
+        if (!content) return { error: 'Forneça o conteúdo a adicionar.' };
+        const p = safePath(filePath);
+        try {
+          appendFileSync(p, '\n' + content, 'utf-8');
+          return { success: true, path: p, message: `Conteúdo adicionado ao final de: ${basename(p)}` };
+        } catch (err) { return { error: `Erro ao adicionar: ${err.message}` }; }
       }
 
       case 'list': {
-        const p = safePath(filePath || os.homedir() + '\\Desktop');
+        const p = safePath(filePath || HOME + '\\Desktop');
         if (!existsSync(p)) return { error: `Pasta não encontrada: ${p}` };
         try {
-          const files = readdirSync(p);
-          return { success: true, path: p, files, count: files.length };
-        } catch (err) {
-          return { error: `Erro ao listar pasta: ${err.message}` };
-        }
+          const entries = readdirSync(p, { withFileTypes: true }).slice(0, 100);
+          const files = entries.map(e => ({
+            nome: e.name,
+            tipo: e.isDirectory() ? 'pasta' : 'arquivo',
+            ext:  e.isFile() ? extname(e.name) : '',
+          }));
+          return { success: true, path: p, arquivos: files, total: files.length };
+        } catch (err) { return { error: `Erro ao listar: ${err.message}` }; }
+      }
+
+      case 'delete': {
+        if (!filePath) return { error: 'Forneça o caminho do arquivo.' };
+        const p = safePath(filePath);
+        if (!existsSync(p)) return { error: `Arquivo não encontrado: ${p}` };
+        try {
+          unlinkSync(p);
+          return { success: true, message: `Arquivo deletado: ${basename(p)}` };
+        } catch (err) { return { error: `Erro ao deletar: ${err.message}` }; }
+      }
+
+      case 'copy': {
+        if (!filePath || !dest) return { error: 'Forneça path (origem) e dest (destino).' };
+        const src  = safePath(filePath);
+        const dst  = safePath(dest);
+        if (!existsSync(src)) return { error: `Arquivo origem não encontrado: ${src}` };
+        try {
+          mkdirSync(pathDirname(dst), { recursive: true });
+          copyFileSync(src, dst);
+          return { success: true, message: `Copiado: ${basename(src)} → ${dst}` };
+        } catch (err) { return { error: `Erro ao copiar: ${err.message}` }; }
+      }
+
+      case 'move': {
+        if (!filePath || !dest) return { error: 'Forneça path (origem) e dest (destino).' };
+        const src = safePath(filePath);
+        const dst = safePath(dest);
+        if (!existsSync(src)) return { error: `Arquivo não encontrado: ${src}` };
+        try {
+          mkdirSync(pathDirname(dst), { recursive: true });
+          renameSync(src, dst);
+          return { success: true, message: `Movido: ${basename(src)} → ${dst}` };
+        } catch (err) { return { error: `Erro ao mover: ${err.message}` }; }
+      }
+
+      case 'search': {
+        if (!filePath) return { error: 'Forneça o caminho do arquivo.' };
+        if (!query)    return { error: 'Forneça o texto para buscar (query).' };
+        const p = safePath(filePath);
+        if (!existsSync(p)) return { error: `Arquivo não encontrado: ${p}` };
+        try {
+          const lines  = readFileSync(p, 'utf-8').split('\n');
+          const lower  = query.toLowerCase();
+          const hits   = lines
+            .map((l, i) => ({ linha: i + 1, texto: l.trim() }))
+            .filter(l => l.texto.toLowerCase().includes(lower));
+          return {
+            success: true,
+            path: p,
+            query,
+            ocorrencias: hits.slice(0, 30),
+            total: hits.length,
+            message: hits.length > 0
+              ? `"${query}" encontrado ${hits.length}x em ${basename(p)}`
+              : `"${query}" não encontrado em ${basename(p)}`,
+          };
+        } catch (err) { return { error: `Erro ao buscar: ${err.message}` }; }
+      }
+
+      case 'info': {
+        const p = safePath(filePath);
+        if (!existsSync(p)) return { error: `Não encontrado: ${p}` };
+        try {
+          const st = statSync(p);
+          return {
+            success: true,
+            path: p,
+            nome: basename(p),
+            tamanho: formatSize(st.size),
+            bytes: st.size,
+            tipo: st.isDirectory() ? 'pasta' : 'arquivo',
+            modificado: new Date(st.mtimeMs).toLocaleString('pt-BR'),
+            criado: new Date(st.birthtimeMs).toLocaleString('pt-BR'),
+          };
+        } catch (err) { return { error: `Erro ao obter info: ${err.message}` }; }
       }
 
       default:
-        return { error: `Ação desconhecida: ${action}` };
+        return { error: `Ação desconhecida: "${action}". Use: read, write, append, list, delete, copy, move, search, info` };
     }
   },
 };

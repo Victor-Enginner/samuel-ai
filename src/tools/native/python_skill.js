@@ -25,11 +25,14 @@ function listAvailableSkills() {
   }
 }
 
-// Encontra o executável Python disponível
+// Encontra o executável Python disponível (cacheado — evita rodar `--version` a cada skill)
+let _pythonCmd = null;
 async function findPython() {
+  if (_pythonCmd) return _pythonCmd;
   for (const cmd of ['python', 'py', 'python3']) {
     try {
       await execAsync(`${cmd} --version`);
+      _pythonCmd = cmd;
       return cmd;
     } catch { /* tenta próximo */ }
   }
@@ -37,14 +40,17 @@ async function findPython() {
 }
 
 const skillGroups = {
-  apps:      'open_youtube, open_google, open_claude, open_kiro, open_vscode, open_spotify, open_whatsapp, open_github',
-  system:    'screenshot, clipboard_copy, clipboard_paste, volume_up, volume_down, volume_mute, cpu_usage, ram_usage, disk_usage, list_processes, send_notification',
-  security:  'port_scanner, firewall_status, network_connections, suspicious_processes, system_audit, check_dns',
+  apps:      'open_youtube, open_google (args:{query} para pesquisar), open_claude, open_kiro, open_vscode, open_spotify, open_whatsapp, open_github',
+  system:    'screenshot, screen_read (lê texto da tela), clipboard_copy, clipboard_paste, cpu_usage, ram_usage, disk_usage, list_processes, send_notification (args:{title,message})',
+  security:  'port_scanner (args:{host}), firewall_status, network_connections, suspicious_processes, system_audit, check_dns',
+  controle:  'computer_control (args:{acao:"clicar"|"digitar"|"atalho"|"rolar"|"pressionar", x, y, texto, teclas, direcao, tecla}), volume_controle (args:{acao:"aumentar"|"diminuir"|"mute"|"unmute"})',
+  janelas:   'janela_organizar, janela_fechar_todas (args:{programa}), abrir_janelas_separadas (args:{urls:[...]} — cada site em janela própria)',
+  arquivos:  'pasta_abrir (args:{pasta}), arquivo_procurar (args:{nome,pasta}), nota_criar (args:{texto})',
 };
 
 export default {
   name: 'python_skill',
-  description: `Executa uma skill Python. Grupos disponíveis — Apps: ${skillGroups.apps} | Sistema: ${skillGroups.system} | Segurança: ${skillGroups.security}. Skills extras criadas pelo usuário também estão disponíveis.`,
+  description: `Executa uma skill Python local no computador do usuário. Use para abrir apps, ler/capturar a tela, controlar mouse e teclado, volume/som/áudio (aumentar, diminuir, mutar, silenciar, tirar o mudo), janelas e checar o sistema. Grupos — Apps: ${skillGroups.apps} | Sistema: ${skillGroups.system} | Controle: ${skillGroups.controle} | Janelas: ${skillGroups.janelas} | Arquivos/Notas: ${skillGroups.arquivos} | Segurança: ${skillGroups.security}.`,
   parameters: {
     type: 'object',
     properties: {
@@ -54,10 +60,30 @@ export default {
       },
       args: {
         type: 'object',
-        description: 'Argumentos opcionais para a skill (ex: { "text": "hello" } para clipboard_copy, { "host": "192.168.1.1" } para port_scanner)',
+        description: 'Argumentos da skill, conforme indicado no grupo (ex: {"query":"gatos"} para open_google, {"acao":"mute"} para volume_controle, {"urls":["youtube.com","github.com"]} para abrir_janelas_separadas)',
       },
     },
     required: ['skill'],
+  },
+
+  // Skills de varredura levam MUITO mais que o padrão (system_audit ~25s no
+  // i7-3770S) — matar no meio gera "Command failed" fantasma e dispara o healer
+  // numa skill saudável. Timeout por skill, com folga.
+  timeoutForSkill(skill) {
+    const SLOW_SKILLS = {
+      system_audit:         90000,
+      port_scanner:         60000,
+      suspicious_processes: 60000,
+      arquivo_procurar:     60000,
+      check_dns:            30000,
+      network_connections:  30000,
+    };
+    return SLOW_SKILLS[skill] || 20000;
+  },
+
+  // O executor usa isto para não impor o teto global de 30s em skills lentas
+  timeoutMs({ skill } = {}) {
+    return this.timeoutForSkill(skill) + 5000; // margem sobre o timeout do child
   },
 
   async execute({ skill, args = {} }) {
@@ -75,11 +101,12 @@ export default {
 
     // Passa args como JSON via stdin/argumento
     const argsJson = JSON.stringify(args).replace(/"/g, '\\"');
+    const timeout  = this.timeoutForSkill(skill);
 
     try {
       const { stdout, stderr } = await execAsync(
         `${pythonCmd} "${skillPath}" "${argsJson}"`,
-        { timeout: 15000, shell: true }
+        { timeout, shell: true }
       );
 
       if (stderr && !stdout) return { error: stderr.trim() };
@@ -90,6 +117,11 @@ export default {
         return { success: true, output: stdout.trim() };
       }
     } catch (err) {
+      // err.killed = processo morto pelo timeout — erro de TEMPO, não de código.
+      // Mensagem distinta para o executor NÃO re-tentar nem acionar o healer.
+      if (err.killed) {
+        return { error: `Skill ${skill} excedeu o tempo limite de ${Math.round(timeout / 1000)}s.`, timedOut: true };
+      }
       return { error: `Erro ao executar skill ${skill}: ${err.message}` };
     }
   },
