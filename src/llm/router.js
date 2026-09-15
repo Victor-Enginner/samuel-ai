@@ -23,10 +23,28 @@
 
 import { logger } from '../monitor/logger.js';
 import { settings } from '../memory/index.js';
+import {
+  classifyProviderError,
+  cooldownForFailure,
+  createAbortError,
+  envInteger,
+  isLocalProvider,
+  RoutingDeadlineError,
+  routingMode,
+  runProviderChain,
+} from './resilience.js';
+import { createUsageLedger, estimateTokens, normalizeTokenUsage } from './telemetry.js';
+
+const _usageLedger = createUsageLedger();
+
+function _requestSignal(signal, timeoutMs) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+}
 
 // ─── Chamada OpenAI-compatible ────────────────────────────────────────────────
 
-async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], maxTokens = 1024, temperature = 0.7, extraHeaders = {}, timeoutMs = 45000 }) {
+async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], maxTokens = 1024, temperature = 0.7, extraHeaders = {}, timeoutMs = 45000, signal }) {
   const body = { model, messages, max_tokens: maxTokens, temperature };
 
   if (tools.length > 0) {
@@ -51,19 +69,22 @@ async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], 
       ...extraHeaders,
     },
     body:   JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: _requestSignal(signal, timeoutMs),
   });
 
   if (!response.ok) {
     const retryAfter = response.headers.get('retry-after') || response.headers.get('x-ratelimit-reset-requests');
     const err = await response.text();
     const e = new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    e.status = response.status;
     if (response.status === 429 && retryAfter) e.retryAfter = Number(retryAfter) * 1000;
     throw e;
   }
 
   const data = await response.json();
-  return data.choices[0].message;
+  const message = data.choices[0].message;
+  message._usage = data.usage || null;
+  return message;
 }
 
 // ─── Chamada NATIVA do Ollama (/api/chat) ─────────────────────────────────────
@@ -72,7 +93,7 @@ async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], 
 // o prompt do Samuel (25 ferramentas + persona + histórico facilmente passam disso),
 // o que causava TRUNCAMENTO e saída degenerada ("@@@@", idioma errado).
 // Também aplica repeat_penalty e piso de temperatura para evitar colapso em loop.
-async function callOllamaNative({ model, messages, tools = [], maxTokens = 1024, temperature = 0.7, timeoutMs = 120000, numCtx = 8192 }) {
+async function callOllamaNative({ model, messages, tools = [], maxTokens = 1024, temperature = 0.7, timeoutMs = 120000, numCtx = 8192, signal }) {
   const base = _ollamaNativeBase();
   const body = {
     model,
@@ -107,12 +128,14 @@ async function callOllamaNative({ model, messages, tools = [], maxTokens = 1024,
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
     body:    JSON.stringify(body),
-    signal:  AbortSignal.timeout(timeoutMs),
+    signal:  _requestSignal(signal, timeoutMs),
   });
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    const e = new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    e.status = response.status;
+    throw e;
   }
 
   const data = await response.json();
@@ -134,7 +157,15 @@ async function callOllamaNative({ model, messages, tools = [], maxTokens = 1024,
     }));
   }
 
-  return { role: msg.role || 'assistant', content: msg.content || '', tool_calls: toolCalls };
+  return {
+    role: msg.role || 'assistant',
+    content: msg.content || '',
+    tool_calls: toolCalls,
+    _usage: {
+      prompt_eval_count: data.prompt_eval_count,
+      eval_count: data.eval_count,
+    },
+  };
 }
 
 // ─── Helper OpenRouter provider ───────────────────────────────────────────────
@@ -210,6 +241,9 @@ const ALL_PROVIDERS = {
 
   // Moonlight 16A — MoE rápido, 8B ativos de 16B total
   or_moonlight: orProvider('or_moonlight', 'moonshotai/moonlight-16a-instruct:free', 'fast'),
+
+  // Rota automática gratuita — absorve mudanças no catálogo sem travar em model IDs antigos
+  or_auto_free: orProvider('or_auto_free', 'openrouter/free', 'auto'),
 
   // ══════════════════════════════════════════════════════════════════════════
   // GROQ — ultra-rápido, 30 RPM / 100K TPD free
@@ -453,32 +487,36 @@ const CHAINS = {
   // Hardware: i7-3770S → cloud primeiro (0.3s) → local 3B se cloud falhar (~3s)
   fast: [
     'groq',              // Groq 8B — mais rápido do mercado (~150ms, cloud)
+    'mistral',           // Mistral API — fallback rápido confirmado
+    'gemini',            // Gemini Flash — fallback confiável
+    'or_auto_free',      // OpenRouter escolhe uma rota free saudável
     'or_qwen3_30b',      // Qwen3 30B free
     'or_llama4_scout',   // Llama 4 Scout free
     'or_gemma3_27b',     // Gemma 3 27B free
     'or_phi4',           // Phi-4 free
     'or_moonlight',      // Moonlight 16A free
-    'mistral',           // Mistral API
+    'huggingface',       // HF Inference — fallback cloud adicional
     'ollama_fast',       // llama3.2:3b local — ultra-leve ~3s no i7
     'ollama',            // qualquer modelo instalado
   ],
 
   // ── SIMPLE: alias de fast ─────────────────────────────────────────────────
   simple: [
-    'groq', 'or_qwen3_30b', 'or_llama4_scout', 'or_gemma3_27b', 'or_phi4',
-    'mistral', 'gemini', 'ollama_fast', 'ollama',
+    'groq', 'mistral', 'gemini', 'or_auto_free', 'or_qwen3_30b',
+    'or_llama4_scout', 'or_gemma3_27b', 'or_phi4', 'huggingface', 'ollama_fast', 'ollama',
   ],
 
   // ── TOOLS: Function-calling preciso ───────────────────────────────────────
   // qwen2.5:7b é excelente em tools e já está instalado
   tools: [
     'groq_large',         // Groq 70B — rápido E confiável em tool-calling (cloud) ⭐
-    'gemini',             // Gemini 2.5 Flash — tools nativo, confiável
+    'mistral',            // Mistral API — fallback cloud rápido
+    'gemini',             // Gemini 2.5 Flash — tools nativo
+    'or_auto_free',       // rota free automática (pode variar por capacidade)
     'or_mistral_small',   // Mistral Small 3.1 — melhor tool-calling free (backup)
     'or_deepseek_v3',     // DeepSeek V3 free
     'or_llama33_70b',     // Llama 3.3 70B free
     'or_llama4_maverick', // Llama 4 Maverick free
-    'mistral',            // Mistral API
     'ollama_tools',       // qwen2.5:7b local — fallback offline (sem rate limit)
     'ollama',
   ],
@@ -488,10 +526,12 @@ const CHAINS = {
   complex: [
     'groq_large',         // Groq 70B — rápido e confiável (cloud) ⭐
     'gemini',             // Gemini 2.5 Flash — 1M ctx
+    'mistral',            // Mistral API
+    'or_auto_free',       // rota free automática
     'or_deepseek_v3',     // DeepSeek V3 free (backup)
     'or_qwen3_235b',      // Qwen3 235B free
     'or_llama4_maverick', // Llama 4 Maverick free
-    'mistral',            // Mistral API
+    'huggingface',        // HF Inference
     'ollama_large',       // mistral:latest local — fallback offline
     'ollama',
   ],
@@ -501,10 +541,13 @@ const CHAINS = {
   reasoning: [
     'groq_large',         // Groq 70B — rápido e CONFIÁVEL (cloud) ⭐
     'gemini',             // Gemini 2.5 Flash
+    'mistral',            // Mistral API
+    'or_auto_free',       // rota free automática
     'or_deepseek_r1',     // DeepSeek R1 free (backup)
     'or_qwen3_235b',      // Qwen3 235B free
     'or_r1t_chimera',     // R1T Chimera free
     'or_deepseek_v3',     // DeepSeek V3 free
+    'huggingface',        // HF Inference
     'ollama_reasoning',   // deepseek-r1:8b local — fallback offline
     'ollama_large', 'ollama',
   ],
@@ -520,10 +563,13 @@ const CHAINS = {
   // ── CODE: Geração e análise de código ─────────────────────────────────────
   code: [
     'ollama_coder',       // qwen2.5-coder:7b local — se instalado
+    'groq_large',         // Groq 70B — rápido e confirmado
+    'gemini',             // Gemini — código e contexto longo
+    'mistral',            // Mistral API
+    'or_auto_free',       // rota free automática
     'or_deepseek_v3',     // DeepSeek V3 — excelente em código (cloud)
-    'groq_large',         // Groq 70B
     'or_qwen3_235b',      // Qwen3 235B free
-    'gemini',
+    'huggingface',
     'ollama_tools', 'ollama',
   ],
 
@@ -546,18 +592,8 @@ const LOCAL_FIRST_PROFILES = new Set(['reasoning', 'complex', 'code', 'offline']
 
 function getChainForProfile(profile, { forceLocal = false } = {}) {
   const order = CHAINS[profile] ?? CHAINS.simple;
-
-  // ROUTING_MODE: 'hybrid' (padrão) | 'local' | 'cloud'.
-  // Compat: se não definido, deriva do antigo OLLAMA_FIRST.
-  let mode = (process.env.ROUTING_MODE || '').toLowerCase();
-  if (!mode) mode = process.env.OLLAMA_FIRST === 'true' ? 'local' : 'hybrid';
-
-  // forceLocal: usado pelo fallback anti-recusa — ignora o ROUTING_MODE e prioriza
-  // o Ollama local, independentemente de o modo ser 'cloud'.
-  const localFirst = forceLocal      ? true
-                   : mode === 'local'  ? true
-                   : mode === 'cloud'  ? false
-                   : LOCAL_FIRST_PROFILES.has(profile); // híbrido: por tipo de tarefa
+  const mode = routingMode(process.env, forceLocal);
+  const localFirst = mode === 'local' || (mode === 'hybrid' && LOCAL_FIRST_PROFILES.has(profile));
 
   // Providers disponíveis, ordenados por saúde (mais confiável primeiro)
   let providers = order
@@ -566,10 +602,12 @@ function getChainForProfile(profile, { forceLocal = false } = {}) {
     .filter(p => p.available())
     .sort((a, b) => _healthScore(b.name) - _healthScore(a.name));
 
-  // Prioriza LOCAL ou NUVEM conforme a política do perfil (mantém o outro como fallback)
-  const ollama = providers.filter(p => p.name.startsWith('ollama'));
-  const cloud  = providers.filter(p => !p.name.startsWith('ollama'));
-  providers = localFirst ? [...ollama, ...cloud] : [...cloud, ...ollama];
+  // Modos explícitos são estritos: cloud nunca tenta local e local nunca vaza dados à nuvem.
+  const local = providers.filter(isLocalProvider);
+  const cloud = providers.filter(p => !isLocalProvider(p));
+  providers = mode === 'cloud' ? cloud
+    : mode === 'local' ? local
+      : localFirst ? [...local, ...cloud] : [...cloud, ...local];
 
   // Quando cloud-first em perfis de velocidade: promove o provider empiricamente
   // MAIS RÁPIDO (ex.: Groq 0.3s) para a frente, com base na latência real medida.
@@ -588,15 +626,19 @@ function getChainForProfile(profile, { forceLocal = false } = {}) {
   return providers;
 }
 
-function getFallbackChain() {
+function getFallbackChain({ forceLocal = false } = {}) {
   const order = process.env.LLM_FALLBACK_ORDER
     ? process.env.LLM_FALLBACK_ORDER.split(',').map(s => s.trim())
     : ['groq', 'or_deepseek_v3', 'or_qwen3_30b', 'mistral', 'gemini', 'odysseus', 'ollama'];
 
-  return order
+  const available = order
     .map(name => ALL_PROVIDERS[name])
     .filter(Boolean)
     .filter(p => p.available());
+  const mode = routingMode(process.env, forceLocal);
+  if (mode === 'cloud') return available.filter(p => !isLocalProvider(p));
+  if (mode === 'local') return available.filter(isLocalProvider);
+  return available;
 }
 
 // ─── Seleção do perfil ────────────────────────────────────────────────────────
@@ -812,7 +854,7 @@ export function getOllamaStatus() {
     healthy: _ollamaHealthy === true,
     checked: _ollamaHealthy !== null,
     first:   process.env.OLLAMA_FIRST === 'true',
-    mode:    (process.env.ROUTING_MODE || (process.env.OLLAMA_FIRST === 'true' ? 'local' : 'hybrid')).toLowerCase(),
+    mode:    routingMode(),
     autoSelect: process.env.OLLAMA_AUTO_SELECT !== 'false',
     models:  [..._ollamaInstalledModels],
     roles:   _ollamaHealthy === true ? {
@@ -887,16 +929,27 @@ export async function warmupOllama() {
 // Kerneo Cap. 7 — "Auto-observabilidade":
 //   O roteador aprende com erros passados e prefere providers confiáveis.
 //
-const _health = {};  // { providerName: { wins: 0, losses: 0, window: [] } }
+const _health = {};  // { providerName: { wins, losses, window, consecutiveFailures, ... } }
 const HEALTH_WINDOW = 20;
 
-function _recordOutcome(name, success) {
-  if (!_health[name]) _health[name] = { wins: 0, losses: 0, window: [] };
+function _recordOutcome(name, success, error = null) {
+  if (!_health[name]) _health[name] = { wins: 0, losses: 0, window: [], consecutiveFailures: 0 };
   const h = _health[name];
   h.window.push(success ? 1 : 0);
   if (h.window.length > HEALTH_WINDOW) h.window.shift();
   h.wins   = h.window.filter(Boolean).length;
   h.losses = h.window.length - h.wins;
+  if (success) {
+    h.consecutiveFailures = 0;
+    h.lastSuccessAt = Date.now();
+    h.lastErrorType = null;
+  } else {
+    h.consecutiveFailures = (h.consecutiveFailures || 0) + 1;
+    h.lastFailureAt = Date.now();
+    h.lastErrorType = classifyProviderError(error);
+  }
+  _saveRouterStateSoon();
+  return h;
 }
 
 function _healthScore(name) {
@@ -913,53 +966,130 @@ const COOLDOWN_MS_DEFAULT = 60_000;
 function _isCooling(name) {
   const until = _cooldowns[name];
   if (!until) return false;
-  if (Date.now() >= until) { delete _cooldowns[name]; return false; }
+  if (Date.now() >= until) { delete _cooldowns[name]; _saveRouterStateSoon(); return false; }
   return true;
 }
 
 function _setCooldown(name, ms = COOLDOWN_MS_DEFAULT) {
   _cooldowns[name] = Date.now() + ms;
   logger.warn('router', `⏳ ${name} cooldown ${Math.round(ms / 1000)}s`);
-}
-
-function _is429(err) {
-  return err.message.includes('429') ||
-    err.message.toLowerCase().includes('rate limit') ||
-    err.message.toLowerCase().includes('quota') ||
-    err.message.toLowerCase().includes('too many');
+  _saveRouterStateSoon();
 }
 
 // ─── Core: executa com fallback ───────────────────────────────────────────────
 
-async function _runWithFallback(chain, llmArgs, profileLabel) {
-  const errors = [];
+const PROVIDER_LABELS = {
+  groq: 'Groq', groq_large: 'Groq', groq_vision: 'Groq', groq_compound: 'Groq',
+  gemini: 'Gemini', gemini_pro: 'Gemini', mistral: 'Mistral', openai: 'OpenAI',
+  huggingface: 'Hugging Face', odysseus: 'Odysseus',
+};
+function _providerLabel(name) {
+  if (name.startsWith('or_')) return 'OpenRouter';
+  if (name.startsWith('ollama')) return 'modelo local';
+  return PROVIDER_LABELS[name] || name;
+}
+function _providerTimeout(provider) {
+  return isLocalProvider(provider)
+    ? envInteger('LLM_LOCAL_PROVIDER_TIMEOUT_MS', 120_000, { min: 1_000, max: 10 * 60_000 })
+    : envInteger('LLM_PROVIDER_TIMEOUT_MS', 10_000, { min: 1_000, max: 120_000 });
+}
+function _routingDeadline(chain, profileLabel, forceLocal) {
+  const localRoute = routingMode(process.env, forceLocal) === 'local'
+    || profileLabel === 'offline'
+    || (chain.length > 0 && chain.every(isLocalProvider));
+  return localRoute
+    ? envInteger('LLM_LOCAL_DEADLINE_MS', 180_000, { min: 1_000, max: 15 * 60_000 })
+    : envInteger('LLM_TOTAL_DEADLINE_MS', 30_000, { min: 1_000, max: 5 * 60_000 });
+}
 
-  for (const provider of chain) {
-    if (_isCooling(provider.name)) {
+function _inputTokenEstimate(llmArgs) {
+  return estimateTokens({ messages: llmArgs.messages || [], tools: llmArgs.tools || [] });
+}
+
+function _recordUsageSuccess(provider, profileLabel, latencyMs, llmArgs, result = null, outputText = '') {
+  const fallbackOutput = estimateTokens(outputText || result?.content || result?.tool_calls || '');
+  const usage = normalizeTokenUsage(result?._usage, {
+    inputFallback: _inputTokenEstimate(llmArgs),
+    outputFallback: fallbackOutput,
+  });
+  const recorded = _usageLedger.record({
+    provider: provider.name,
+    profile: profileLabel,
+    success: true,
+    latencyMs,
+    ...usage,
+    local: isLocalProvider(provider),
+  });
+  _saveUsageSoon();
+  for (const alert of recorded.alerts) {
+    _emitRouterEvent({ type: 'budget_warning', ...alert, message: alert.message });
+  }
+}
+
+function _recordUsageFailure(provider, profileLabel, latencyMs, error) {
+  _usageLedger.record({
+    provider: provider.name,
+    profile: profileLabel,
+    success: false,
+    latencyMs,
+    errorType: classifyProviderError(error),
+    local: isLocalProvider(provider),
+  });
+  _saveUsageSoon();
+}
+
+async function _runWithFallback(chain, llmArgs, profileLabel, hints = {}) {
+  if (chain.length === 0) {
+    const mode = routingMode(process.env, hints.forceLocal);
+    const error = new Error(`Nenhum provider disponível para o modo ${mode}.`);
+    error.code = 'NO_PROVIDER_AVAILABLE';
+    throw error;
+  }
+  const deadlineMs = _routingDeadline(chain, profileLabel, hints.forceLocal);
+  return runProviderChain({
+    providers: chain,
+    signal: llmArgs.signal,
+    deadlineMs,
+    timeoutFor: _providerTimeout,
+    isCooling: provider => _isCooling(provider.name),
+    onSkip: provider => {
       const remaining = Math.ceil((_cooldowns[provider.name] - Date.now()) / 1000);
       logger.debug('router', `⏭ ${provider.name} (cooldown ${remaining}s)`);
-      continue;
-    }
-    try {
+    },
+    onAttempt: provider => {
       logger.info('router', `🤖 ${provider.name} [${profileLabel}]`);
-      const _t0 = Date.now();
-      const result = await provider.call(llmArgs);
+      _emitRouterEvent({
+        type: 'provider_attempt', sessionId: hints.sessionId, provider: provider.name,
+        message: `Consultando ${_providerLabel(provider.name)}…`,
+      });
+    },
+    invoke: (provider, attempt) => provider.call({ ...llmArgs, ...attempt }),
+    onSuccess: (provider, { latencyMs }, result) => {
       _recordOutcome(provider.name, true);
       _markLastResponse(provider.name, profileLabel);
-      _recordLatency(provider.name, profileLabel, Date.now() - _t0);
-      return result;
-    } catch (err) {
-      _recordOutcome(provider.name, false);
-      if (_is429(err)) {
-        const cooldownMs = err.retryAfter || COOLDOWN_MS_DEFAULT;
-        _setCooldown(provider.name, cooldownMs);
-      }
-      logger.warn('router', `${provider.name} falhou: ${err.message.slice(0, 100)}`);
-      errors.push(`${provider.name}: ${err.message.slice(0, 100)}`);
-    }
-  }
-
-  throw new Error(`Todos os providers falharam:\n${errors.join('\n')}`);
+      _recordLatency(provider.name, profileLabel, latencyMs);
+      _recordUsageSuccess(provider, profileLabel, latencyMs, llmArgs, result);
+      _emitRouterEvent({
+        type: 'provider_selected', sessionId: hints.sessionId, provider: provider.name, latencyMs,
+        message: `${_providerLabel(provider.name)} respondeu.`,
+      });
+    },
+    onFailure: (provider, error, { latencyMs }) => {
+      const health = _recordOutcome(provider.name, false, error);
+      _recordUsageFailure(provider, profileLabel, latencyMs, error);
+      const cooldownMs = cooldownForFailure(error, health.consecutiveFailures);
+      if (cooldownMs > 0) _setCooldown(provider.name, cooldownMs);
+      logger.warn('router', `${provider.name} falhou (${health.lastErrorType}): ${error.message.slice(0, 100)}`);
+      _emitRouterEvent({
+        type: 'provider_fallback', sessionId: hints.sessionId, provider: provider.name,
+        reason: health.lastErrorType,
+        message: `${_providerLabel(provider.name)} não respondeu. Tentando outra opção…`,
+      });
+    },
+    onCancelled: (provider, error, { latencyMs }) => {
+      _recordUsageFailure(provider, profileLabel, latencyMs, error);
+    },
+  });
 }
 
 // ─── API pública ──────────────────────────────────────────────────────────────
@@ -967,15 +1097,15 @@ async function _runWithFallback(chain, llmArgs, profileLabel) {
 export async function callLLM(args) {
   const { hints, ...llmArgs } = args;
   const profile = selectProfile(hints || {});
-  const chain   = profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain();
+  const chain   = profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain({ forceLocal: hints?.forceLocal });
 
   logger.debug('router', `perfil=${profile ?? 'default'} providers=[${chain.map(p => p.name).join(',')}]`);
-  return _runWithFallback(chain, llmArgs, profile ?? 'fallback');
+  return _runWithFallback(chain, llmArgs, profile ?? 'fallback', hints || {});
 }
 
 // ─── Streaming ────────────────────────────────────────────────────────────────
 
-async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens = 1024, temperature = 0.7 }) {
+async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens = 1024, temperature = 0.7, timeoutMs = 45000, signal }) {
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method:  'POST',
     headers: {
@@ -985,12 +1115,16 @@ async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens
       'X-Title':       'Samuel AI',
     },
     body:   JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: true }),
-    signal: AbortSignal.timeout(45000),
+    signal: _requestSignal(signal, timeoutMs),
   });
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    const e = new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    e.status = response.status;
+    const retryAfter = response.headers.get('retry-after');
+    if (response.status === 429 && retryAfter) e.retryAfter = Number(retryAfter) * 1000;
+    throw e;
   }
 
   const reader  = response.body.getReader();
@@ -1022,7 +1156,7 @@ async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens
 // Crucial para a velocidade percebida: o servidor dispara TTS por frase enquanto o
 // modelo gera, então o Samuel começa a FALAR em ~5-10s em vez de esperar a geração
 // inteira (~80s) no CPU. Usa num_ctx alto (evita o truncamento que causava "@@@@").
-async function* streamOllamaNative({ model, messages, maxTokens = 512, temperature = 0.7, numCtx = 8192 }) {
+async function* streamOllamaNative({ model, messages, maxTokens = 512, temperature = 0.7, numCtx = 8192, timeoutMs = 120000, signal }) {
   const base = _ollamaNativeBase();
   const response = await fetch(`${base}/api/chat`, {
     method:  'POST',
@@ -1036,12 +1170,14 @@ async function* streamOllamaNative({ model, messages, maxTokens = 512, temperatu
         num_predict:    maxTokens,
       },
     }),
-    signal: AbortSignal.timeout(120000),
+    signal: _requestSignal(signal, timeoutMs),
   });
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    const e = new Error(`HTTP ${response.status}: ${err.slice(0, 200)}`);
+    e.status = response.status;
+    throw e;
   }
 
   const reader  = response.body.getReader();
@@ -1132,48 +1268,98 @@ const _OR_MODELS = {
   or_gemma3_27b:      'google/gemma-3-27b-it:free',
   or_phi4:            'microsoft/phi-4:free',
   or_moonlight:       'moonshotai/moonlight-16a-instruct:free',
+  or_auto_free:       'openrouter/free',
 };
 
 export async function* callLLMStream(args) {
   const { hints, ...llmArgs } = args;
   const profile = selectProfile(hints || {});
-  const chain   = profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain();
+  const chain   = profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain({ forceLocal: hints?.forceLocal });
   const errors  = [];
+  const profileLabel = profile ?? 'fallback';
+  const deadlineMs = _routingDeadline(chain, profileLabel, hints?.forceLocal);
+  const startedAt = Date.now();
+
+  if (chain.length === 0) {
+    const error = new Error(`Nenhum provider disponível para o modo ${routingMode(process.env, hints?.forceLocal)}.`);
+    error.code = 'NO_PROVIDER_AVAILABLE';
+    throw error;
+  }
 
   for (const provider of chain) {
     if (_isCooling(provider.name)) continue;
+    if (llmArgs.signal?.aborted) throw createAbortError();
+    const remainingMs = deadlineMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) throw new RoutingDeadlineError(deadlineMs);
+    const timeoutMs = Math.min(_providerTimeout(provider), remainingMs);
+    const attemptSignal = _requestSignal(llmArgs.signal, timeoutMs);
 
     const streamFn = STREAM_PROVIDERS.has(provider.name) ? _streamConfig(provider) : null;
+    _emitRouterEvent({
+      type: 'provider_attempt', sessionId: hints?.sessionId, provider: provider.name,
+      message: `Consultando ${_providerLabel(provider.name)}…`,
+    });
 
     if (streamFn) {
+      let yieldedAny = false;
+      let streamedText = '';
       try {
-        logger.info('router', `🌊 stream ${provider.name} [${profile ?? 'fallback'}]`);
+        logger.info('router', `🌊 stream ${provider.name} [${profileLabel}]`);
         const _t0 = Date.now();
-        yield* streamFn(llmArgs);
+        for await (const token of streamFn({ ...llmArgs, signal: attemptSignal, timeoutMs })) {
+          yieldedAny = true;
+          streamedText += token;
+          yield token;
+        }
         _recordOutcome(provider.name, true);
-        _markLastResponse(provider.name, profile ?? 'fallback');
-        _recordLatency(provider.name, profile ?? 'fallback', Date.now() - _t0);
+        _markLastResponse(provider.name, profileLabel);
+        _recordLatency(provider.name, profileLabel, Date.now() - _t0);
+        _recordUsageSuccess(provider, profileLabel, Date.now() - _t0, llmArgs, null, streamedText);
+        _emitRouterEvent({
+          type: 'provider_selected', sessionId: hints?.sessionId, provider: provider.name,
+          latencyMs: Date.now() - _t0, message: `${_providerLabel(provider.name)} respondeu.`,
+        });
         return;
       } catch (err) {
-        _recordOutcome(provider.name, false);
-        if (_is429(err)) _setCooldown(provider.name, err.retryAfter || COOLDOWN_MS_DEFAULT);
+        if (llmArgs.signal?.aborted) {
+          _recordUsageFailure(provider, profileLabel, 0, err);
+          throw createAbortError();
+        }
+        const health = _recordOutcome(provider.name, false, err);
+        _recordUsageFailure(provider, profileLabel, 0, err);
+        const cooldownMs = cooldownForFailure(err, health.consecutiveFailures);
+        if (cooldownMs > 0) _setCooldown(provider.name, cooldownMs);
         logger.warn('router', `${provider.name} stream falhou: ${err.message.slice(0, 80)}`);
         errors.push(`${provider.name}: ${err.message.slice(0, 80)}`);
+        if (yieldedAny) throw err; // evita misturar tokens de dois modelos na mesma resposta
+        if (Date.now() - startedAt >= deadlineMs) throw new RoutingDeadlineError(deadlineMs);
+        _emitRouterEvent({
+          type: 'provider_fallback', sessionId: hints?.sessionId, provider: provider.name,
+          reason: health.lastErrorType, message: `${_providerLabel(provider.name)} não respondeu. Tentando outra opção…`,
+        });
       }
     } else {
       try {
         logger.info('router', `🤖 stream fallback (non-stream): ${provider.name}`);
         const _t0 = Date.now();
-        const result = await provider.call(llmArgs);
+        const result = await provider.call({ ...llmArgs, signal: attemptSignal, timeoutMs });
         _recordOutcome(provider.name, true);
-        _markLastResponse(provider.name, profile ?? 'fallback');
-        _recordLatency(provider.name, profile ?? 'fallback', Date.now() - _t0);
+        _markLastResponse(provider.name, profileLabel);
+        _recordLatency(provider.name, profileLabel, Date.now() - _t0);
+        _recordUsageSuccess(provider, profileLabel, Date.now() - _t0, llmArgs, result);
         if (result?.content) yield result.content;
         return;
       } catch (err) {
-        _recordOutcome(provider.name, false);
-        if (_is429(err)) _setCooldown(provider.name, err.retryAfter || COOLDOWN_MS_DEFAULT);
+        if (llmArgs.signal?.aborted) {
+          _recordUsageFailure(provider, profileLabel, 0, err);
+          throw createAbortError();
+        }
+        const health = _recordOutcome(provider.name, false, err);
+        _recordUsageFailure(provider, profileLabel, 0, err);
+        const cooldownMs = cooldownForFailure(err, health.consecutiveFailures);
+        if (cooldownMs > 0) _setCooldown(provider.name, cooldownMs);
         errors.push(`${provider.name}: ${err.message.slice(0, 80)}`);
+        if (Date.now() - startedAt >= deadlineMs) throw new RoutingDeadlineError(deadlineMs);
       }
     }
   }
@@ -1187,7 +1373,8 @@ export async function callLLMText(prompt, systemPrompt = '', maxTokens = 512, hi
   const messages = [];
   if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
   messages.push({ role: 'user', content: prompt });
-  const result = await callLLM({ messages, maxTokens, hints });
+  const { signal, ...routeHints } = hints || {};
+  const result = await callLLM({ messages, maxTokens, signal, hints: routeHints });
   return result.content || '';
 }
 
@@ -1200,7 +1387,21 @@ export function listProviders() {
     health:    Math.round(_healthScore(p.name) * 100),
     cooling:   _isCooling(p.name),
     model:     _OR_MODELS[p.name] || null,
+    local:     isLocalProvider(p),
+    streaming: STREAM_PROVIDERS.has(p.name),
   }));
+}
+
+/** Prévia sanitizada da rota efetiva — útil para diagnóstico e dashboard. */
+export function getRoutingPreview(profile = 'simple', hints = {}) {
+  const selected = selectProfile({ ...hints, profile });
+  const providers = getChainForProfile(selected, { forceLocal: hints.forceLocal });
+  return {
+    mode: routingMode(process.env, hints.forceLocal),
+    profile: selected,
+    deadlineMs: _routingDeadline(providers, selected, hints.forceLocal),
+    providers: providers.map(provider => provider.name),
+  };
 }
 
 /** Retorna estatísticas de roteamento para monitoramento */
@@ -1293,6 +1494,10 @@ export function getProfileStats() {
 // ─── Persistência das estatísticas (SQLite) — calibra a auto-seleção no boot ──
 let _statsLoaded   = false;
 let _statsSaveTimer = null;
+let _routerStateLoaded = false;
+let _routerStateSaveTimer = null;
+let _usageStateLoaded = false;
+let _usageSaveTimer = null;
 export function loadModelStats() {
   if (_statsLoaded) return;
   _statsLoaded = true;
@@ -1304,6 +1509,8 @@ export function loadModelStats() {
       logger.info('router', `Estatísticas de modelo carregadas do SQLite (${Object.keys(_modelStats).length} modelos) — auto-seleção calibrada`);
     }
   } catch { /* começa zerado se não houver/der erro */ }
+  _loadRouterState();
+  _loadUsageState();
 }
 function _saveModelStatsSoon() {
   if (!_statsLoaded || _statsSaveTimer) return;
@@ -1312,6 +1519,60 @@ function _saveModelStatsSoon() {
     try { settings.set('model_stats', JSON.stringify(_modelStats)); } catch { /* ignora */ }
   }, 15000);
   _statsSaveTimer.unref?.();
+}
+
+function _loadRouterState() {
+  if (_routerStateLoaded) return;
+  _routerStateLoaded = true;
+  try {
+    const raw = settings.get('router_provider_state');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    for (const [name, value] of Object.entries(parsed.health || {})) {
+      const window = Array.isArray(value.window) ? value.window.slice(-HEALTH_WINDOW).map(v => v ? 1 : 0) : [];
+      _health[name] = {
+        ...value,
+        window,
+        wins: window.filter(Boolean).length,
+        losses: window.length - window.filter(Boolean).length,
+        consecutiveFailures: Math.max(0, Number(value.consecutiveFailures) || 0),
+      };
+    }
+    for (const [name, until] of Object.entries(parsed.cooldowns || {})) {
+      if (Number(until) > Date.now()) _cooldowns[name] = Number(until);
+    }
+    logger.info('router', `Saúde dos providers restaurada (${Object.keys(_health).length} providers)`);
+  } catch { /* estado inválido não impede o boot */ }
+}
+
+function _saveRouterStateSoon() {
+  if (!_routerStateLoaded || _routerStateSaveTimer) return;
+  _routerStateSaveTimer = setTimeout(() => {
+    _routerStateSaveTimer = null;
+    try {
+      settings.set('router_provider_state', JSON.stringify({ health: _health, cooldowns: _cooldowns }));
+    } catch { /* telemetria não pode derrubar uma resposta */ }
+  }, 2_000);
+  _routerStateSaveTimer.unref?.();
+}
+
+function _loadUsageState() {
+  if (_usageStateLoaded) return;
+  _usageStateLoaded = true;
+  try {
+    const raw = settings.get('router_usage_ledger');
+    if (raw) _usageLedger.load(JSON.parse(raw));
+  } catch { /* métricas antigas inválidas começam zeradas */ }
+}
+
+function _saveUsageSoon() {
+  if (!_usageStateLoaded || _usageSaveTimer) return;
+  _usageSaveTimer = setTimeout(() => {
+    _usageSaveTimer = null;
+    try { settings.set('router_usage_ledger', JSON.stringify(_usageLedger.toJSON())); }
+    catch { /* telemetria não pode interromper a resposta */ }
+  }, 2_000);
+  _usageSaveTimer.unref?.();
 }
 
 // ─── Campeão por tarefa + notificação de troca ────────────────────────────────
@@ -1364,11 +1625,25 @@ function _providerLatencyForProfile(providerName, profile) {
 }
 
 export function getRouterStats() {
+  const routeProfiles = ['fast', 'tools', 'complex', 'reasoning', 'code', 'vision'];
   return {
     providers:    listProviders(),
     cooldowns:    Object.entries(_cooldowns).map(([name, until]) => ({ name, remainingMs: Math.max(0, until - Date.now()) })),
-    health:       Object.entries(_health).map(([name, h]) => ({ name, wins: h.wins, losses: h.losses, score: _healthScore(name) })),
+    health:       Object.entries(_health).map(([name, h]) => ({
+      name, wins: h.wins, losses: h.losses, score: _healthScore(name),
+      consecutiveFailures: h.consecutiveFailures || 0,
+      lastSuccessAt: h.lastSuccessAt || null,
+      lastFailureAt: h.lastFailureAt || null,
+      lastErrorType: h.lastErrorType || null,
+    })),
     chainProfiles: Object.keys(CHAINS),
     lastResponse: _lastResponse,
+    routing: {
+      mode: routingMode(),
+      routes: routeProfiles.map(profile => getRoutingPreview(profile)),
+    },
+    latency: getLatencyHistory(),
+    models: getModelStats(),
+    usage: _usageLedger.snapshot(),
   };
 }

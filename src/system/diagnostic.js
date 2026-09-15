@@ -95,21 +95,24 @@ async function getVoiceInfo() {
 function getProviderInfo() {
   const providers = listProviders();
   const available = providers.filter(p => p.available);
-  const cloudAvailable = providers.filter(p => p.available && !p.name.startsWith('ollama'));
-  const localAvailable = providers.filter(p => p.available && p.name.startsWith('ollama'));
+  const cloudAvailable = providers.filter(p => p.available && !p.local);
+  const localAvailable = providers.filter(p => p.available && p.local);
   return {
     ok: available.length > 0,
     total: providers.length,
     available: available.length,
     cloudAvailable: cloudAvailable.length,
     localAvailable: localAvailable.length,
-    mode: process.env.ROUTING_MODE || 'hybrid',
+    mode: getOllamaStatus().mode,
     providers: providers.map(p => ({
       name: p.name,
       tier: p.tier,
       available: !!p.available,
       model: p.model || null,
       health: p.health,
+      cooling: p.cooling,
+      local: p.local,
+      streaming: p.streaming,
     })),
   };
 }

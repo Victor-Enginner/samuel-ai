@@ -37,7 +37,10 @@ async function streamConversational(ctx) {
 
   let buf = '', full = '', flushed = false, refused = false;
 
-  for await (const token of callLLMStream({ messages, maxTokens, temperature, hints: { profile } })) {
+  for await (const token of callLLMStream({
+    messages, maxTokens, temperature, signal: ctx.abortSignal,
+    hints: { profile, sessionId: ctx.sessionId },
+  })) {
     if (ctx.isCancelled?.()) { console.log('  [execution] stream abortado (barge-in)'); break; }
     if (!flushed) {
       buf += token;
@@ -64,16 +67,25 @@ async function streamConversational(ctx) {
   console.log('  [execution] ⚠ recusa da nuvem detectada — refazendo no Ollama local');
   let local = '';
   try {
-    for await (const token of callLLMStream({ messages, maxTokens, temperature, hints: { profile: 'offline', forceLocal: true } })) {
+    for await (const token of callLLMStream({
+      messages, maxTokens, temperature, signal: ctx.abortSignal,
+      hints: { profile: 'offline', forceLocal: true, sessionId: ctx.sessionId },
+    })) {
       if (ctx.isCancelled?.()) break;
       local += token; ctx.onStreamToken(token);
     }
-  } catch (e) { console.warn('  [execution] retry local (stream) falhou:', e.message?.slice(0, 60)); }
+  } catch (e) {
+    if (ctx.abortSignal?.aborted) throw e;
+    console.warn('  [execution] retry local (stream) falhou:', e.message?.slice(0, 60));
+  }
 
   if (!local.trim()) {
     // Ollama indisponível → tenta não-streamado; se ainda assim falhar, devolve o original
     try {
-      const r = await callLLM({ messages, maxTokens, hints: { profile: 'offline', forceLocal: true } });
+      const r = await callLLM({
+        messages, maxTokens, signal: ctx.abortSignal,
+        hints: { profile: 'offline', forceLocal: true, sessionId: ctx.sessionId },
+      });
       local = r.content || '';
       if (local) ctx.onStreamToken(local);
     } catch { /* segue pro fallback abaixo */ }
@@ -131,18 +143,23 @@ export async function execution(ctx) {
       try {
         responseText = await streamConversational(ctx);
       } catch (streamErr) {
+        if (ctx.abortSignal?.aborted) throw streamErr;
         console.warn(`  [execution] stream conversacional falhou, fallback: ${streamErr.message?.slice(0, 60)}`);
         const r = await callLLM({
           messages:  ctx.stream.messages,
           maxTokens: ctx.stream.maxTokens || 700,
-          hints:     { profile: ctx.stream.profile },
+          signal:    ctx.abortSignal,
+          hints:     { profile: ctx.stream.profile, sessionId: ctx.sessionId },
         });
         responseText = r.content || '';
         // Mesmo no fallback não-streamado: troca recusa da nuvem por resposta local
         if (REFUSAL_FALLBACK && looksLikeRefusal(responseText)) {
           console.log('  [execution] ⚠ recusa no fallback — refazendo no Ollama local');
           try {
-            const lr = await callLLM({ messages: ctx.stream.messages, maxTokens: ctx.stream.maxTokens || 700, hints: { profile: 'offline', forceLocal: true } });
+            const lr = await callLLM({
+              messages: ctx.stream.messages, maxTokens: ctx.stream.maxTokens || 700, signal: ctx.abortSignal,
+              hints: { profile: 'offline', forceLocal: true, sessionId: ctx.sessionId },
+            });
             if (lr.content?.trim()) responseText = lr.content;
           } catch { /* mantém o texto original */ }
         }
@@ -255,23 +272,24 @@ export async function execution(ctx) {
   let responseText = '';
 
   // Segunda chamada: só formata resultado das tools → sempre 'simple' (rápido)
-  const execHints = { profile: 'simple' };
+  const execHints = { profile: 'simple', sessionId: ctx.sessionId };
 
   if (ctx.onStreamToken) {
     try {
-      for await (const token of callLLMStream({ messages, maxTokens: 512, hints: execHints })) {
+      for await (const token of callLLMStream({ messages, maxTokens: 512, signal: ctx.abortSignal, hints: execHints })) {
         if (ctx.isCancelled?.()) { console.log('  [execution] stream abortado (barge-in)'); break; }
         responseText += token;
         ctx.onStreamToken(token);
       }
       if (!responseText) responseText = 'Tarefa concluída.';
     } catch (streamErr) {
+      if (ctx.abortSignal?.aborted) throw streamErr;
       console.warn(`  [execution] streaming falhou, fallback: ${streamErr.message?.slice(0, 60)}`);
-      const r = await callLLM({ messages, maxTokens: 512, hints: execHints });
+      const r = await callLLM({ messages, maxTokens: 512, signal: ctx.abortSignal, hints: execHints });
       responseText = r.content || 'Tarefa concluída.';
     }
   } else {
-    const r = await callLLM({ messages, maxTokens: 512, hints: execHints });
+    const r = await callLLM({ messages, maxTokens: 512, signal: ctx.abortSignal, hints: execHints });
     responseText = r.content || 'Tarefa concluída.';
   }
 

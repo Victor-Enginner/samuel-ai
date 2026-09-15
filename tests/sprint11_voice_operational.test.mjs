@@ -38,6 +38,7 @@ const run = state.startRun();
 check(state.isCancelled() === false, 'run inicia sem cancelamento');
 check(state.cancel('barge_in') === true, 'barge-in cancela run ativo');
 check(run.cancelled === true, 'run fica marcado como cancelado');
+check(run.signal?.aborted === true, 'barge-in aborta a requisicao ativa');
 check(cancellations.at(-1) === 'barge_in', 'callback recebe motivo do cancelamento');
 check(state.cancel('barge_in') === false, 'cancelamento repetido nao duplica evento');
 

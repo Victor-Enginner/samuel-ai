@@ -11,6 +11,8 @@ const TOOL_RISK = {
   projeto_contexto: 'sensitive',
   modo_trabalho: 'safe',
   navegador_assistido: 'safe',
+  gerar_imagem: 'sensitive',
+  gerar_video: 'sensitive',
   codar: 'sensitive',
   dev_projeto_analisar: 'safe',
   python_skill: 'sensitive',

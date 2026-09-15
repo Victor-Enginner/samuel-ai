@@ -23,7 +23,7 @@ if not exist data mkdir data
 
 echo.
 echo 🚀 Iniciando Samuel AI...
-echo    Acesse: http://localhost:5070
+echo    Abra a URL protegida que aparecera abaixo.
 echo    Pressione Ctrl+C para parar.
 echo.
 

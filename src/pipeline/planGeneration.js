@@ -360,7 +360,8 @@ export async function planGeneration(ctx) {
       tools: toolDefs,
       maxTokens: hasTools ? 1024 : 700, // resposta falada não precisa ser tão longa
       temperature,
-      hints: { profile, isSimple: ctx.isSimple, hasTools, intentType: ctx.intentType },
+      signal: ctx.abortSignal,
+      hints: { profile, isSimple: ctx.isSimple, hasTools, intentType: ctx.intentType, sessionId: ctx.sessionId },
     });
     const isEmpty = !response.content?.trim() && !(Array.isArray(response.tool_calls) && response.tool_calls.length > 0);
     if (!isEmpty) break;

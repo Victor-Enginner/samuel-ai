@@ -215,6 +215,7 @@
       <div class="settings-tabs">
         <button class="settings-tab active" data-tab="voz">🎙 VOZ</button>
         <button class="settings-tab" data-tab="audio">🔊 ÁUDIO</button>
+        <button class="settings-tab" data-tab="ia">◈ IA</button>
         <button class="settings-tab" data-tab="aparencia">🎨 APARÊNCIA</button>
       </div>
 
@@ -289,6 +290,49 @@
             <button class="settings-action-btn" style="margin-top:10px" onclick="openCalibrator()">
               🎙 Calibrar Microfone
             </button>
+          </div>
+        </div>
+
+        <!-- ABA: IA -->
+        <div class="settings-pane" id="tab-ia">
+          <div class="ai-panel-head">
+            <div>
+              <div class="settings-section-title">SERVIÇOS DE INTELIGÊNCIA</div>
+              <div class="ai-panel-subtitle" id="aiUpdatedAt">Aguardando atualização…</div>
+            </div>
+            <button class="settings-action-btn ai-refresh-btn" id="aiRefreshBtn">ATUALIZAR</button>
+          </div>
+
+          <div class="ai-summary-grid">
+            <div class="ai-summary-card"><span>DISPONÍVEIS</span><strong id="aiAvailable">—</strong></div>
+            <div class="ai-summary-card"><span>CHAMADAS HOJE</span><strong id="aiCallsToday">—</strong></div>
+            <div class="ai-summary-card"><span>TEXTO PROCESSADO</span><strong id="aiTextToday">—</strong></div>
+            <div class="ai-summary-card"><span>CUSTO CONHECIDO</span><strong id="aiCostToday">—</strong></div>
+          </div>
+
+          <div class="settings-section ai-budget-section">
+            <div class="settings-section-title">LIMITES DE USO</div>
+            <div class="ai-budget-row">
+              <div class="ai-budget-label"><span>Hoje</span><strong id="aiDailyBudgetText">Não configurado</strong></div>
+              <div class="ai-meter"><div class="ai-meter-fill" id="aiDailyBudgetFill"></div></div>
+            </div>
+            <div class="ai-budget-row">
+              <div class="ai-budget-label"><span>Este mês</span><strong id="aiMonthlyBudgetText">Não configurado</strong></div>
+              <div class="ai-meter"><div class="ai-meter-fill" id="aiMonthlyBudgetFill"></div></div>
+            </div>
+            <div class="ai-coverage-note" id="aiCoverageNote"></div>
+          </div>
+
+          <div class="settings-section ai-services-section">
+            <div class="settings-section-title">SITUAÇÃO POR SERVIÇO</div>
+            <div class="ai-service-table" id="aiServiceTable">
+              <div class="ai-empty">Carregando situação dos serviços…</div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">ORDEM DE ESCOLHA</div>
+            <div class="ai-routes" id="aiRoutes"><div class="ai-empty">Carregando rotas…</div></div>
           </div>
         </div>
 

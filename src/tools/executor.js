@@ -28,6 +28,24 @@ function shortenArgs(args) {
   return shortened;
 }
 
+async function runWithTimeout(operation, timeoutMs) {
+  let timer;
+  const controller = new AbortController();
+  try {
+    return await Promise.race([
+      operation(controller.signal),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort(new Error(`Timeout após ${timeoutMs}ms`));
+          reject(new Error(`Timeout após ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Executa uma tool pelo nome com retry automático
  * @param {string} toolName - Nome da tool
@@ -51,6 +69,7 @@ export async function executeTool(toolName, args, tools) {
 
   let lastError;
   let currentArgs = args;
+  let maxRetries = MAX_RETRIES;
 
   // Tools podem declarar o próprio teto (ex.: python_skill com system_audit ~25s);
   // senão vale o teto global de 30s
@@ -59,20 +78,22 @@ export async function executeTool(toolName, args, tools) {
     if (typeof tool.timeoutMs === 'function')    timeoutMs = tool.timeoutMs(args) || TIMEOUT_MS;
     else if (typeof tool.timeoutMs === 'number') timeoutMs = tool.timeoutMs;
   } catch { /* mantém o padrão */ }
+  try {
+    const configured = typeof tool.maxRetries === 'function' ? tool.maxRetries(args) : tool.maxRetries;
+    if (Number.isInteger(configured)) maxRetries = Math.min(MAX_RETRIES, Math.max(1, configured));
+  } catch { /* mantém o padrão */ }
 
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       // Executa com timeout
-      const result = await Promise.race([
-        tool.execute(currentArgs),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout após ${timeoutMs}ms`)), timeoutMs)
-        ),
-      ]);
+      const result = await runWithTimeout(signal => tool.execute(currentArgs, { signal }), timeoutMs);
 
       // Resultado com { error } é tratado como falha para permitir self-healing
       if (result?.error) {
-        const e = new Error(result.error);
+        const message = typeof result.error === 'string'
+          ? result.error
+          : (result.message || `A ferramenta ${toolName} não conseguiu concluir a operação.`);
+        const e = new Error(message);
         e.timedOut = !!result.timedOut;
         throw e;
       }
@@ -88,8 +109,8 @@ export async function executeTool(toolName, args, tools) {
         return { error: err.message };
       }
 
-      if (attempt < MAX_RETRIES) {
-        console.warn(`  [executor] Tool ${toolName} falhou (tentativa ${attempt}/${MAX_RETRIES}): ${err.message}`);
+      if (attempt < maxRetries) {
+        console.warn(`  [executor] Tool ${toolName} falhou (tentativa ${attempt}/${maxRetries}): ${err.message}`);
 
         // Se o erro sugere query longa, encurta os parâmetros na próxima tentativa
         if (LONG_QUERY_ERROR.test(err.message)) {
@@ -111,7 +132,7 @@ export async function executeTool(toolName, args, tools) {
     if (healed) return result;
   }
 
-  return { error: `Tool "${toolName}" falhou após ${MAX_RETRIES} tentativas: ${lastError?.message}` };
+  return { error: `Tool "${toolName}" falhou após ${maxRetries} tentativa${maxRetries === 1 ? '' : 's'}: ${lastError?.message}` };
 }
 
 function sleep(ms) {

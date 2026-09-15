@@ -35,7 +35,8 @@ export function createVoiceRunState({ onCancel = () => {} } = {}) {
 
   return {
     startRun() {
-      currentRun = { cancelled: false, startedAt: Date.now() };
+      const controller = new AbortController();
+      currentRun = { cancelled: false, startedAt: Date.now(), controller, signal: controller.signal };
       return currentRun;
     },
     getCurrentRun() {
@@ -57,10 +58,12 @@ export function createVoiceRunState({ onCancel = () => {} } = {}) {
       let cancelled = false;
       if (currentRun && !currentRun.cancelled) {
         currentRun.cancelled = true;
+        if (!currentRun.signal?.aborted) currentRun.controller?.abort(reason);
         cancelled = true;
       }
       if (activeSpeech && !activeSpeech.cancelled) {
         activeSpeech.cancelled = true;
+        if (!activeSpeech.signal?.aborted) activeSpeech.controller?.abort(reason);
         cancelled = true;
       }
       if (cancelled) onCancel(reason);

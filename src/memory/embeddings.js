@@ -1,5 +1,5 @@
 /**
- * Embeddings locais via @xenova/transformers (ONNX/WASM — sem API, sem internet)
+ * Embeddings locais via @huggingface/transformers (ONNX/WASM — sem API)
  *
  * Modelo: Xenova/all-MiniLM-L6-v2
  *   - 25MB, baixado uma única vez em ~/.cache/huggingface
@@ -70,7 +70,7 @@ async function getPipeline() {
 
   _loading = true;
   try {
-    const { pipeline, env } = await import('@xenova/transformers');
+    const { pipeline, env } = await import('@huggingface/transformers');
 
     // Usa cache local para não baixar toda vez
     env.cacheDir = join(__dirname, '..', '..', 'data', 'models');
@@ -78,7 +78,8 @@ async function getPipeline() {
 
     console.log('  [embeddings] carregando modelo local...');
     _pipeline = await pipeline('feature-extraction', MODEL, {
-      quantized: true, // modelo quantizado (menor, mais rápido)
+      dtype: 'q8', // modelo quantizado (menor, mais rápido no CPU)
+      device: 'cpu',
     });
     console.log('  [embeddings] modelo pronto ✓');
 

@@ -6,19 +6,23 @@
 import net from 'net';
 import { spawn, execFile } from 'child_process';
 import { promisify } from 'util';
+import { loadEnv } from '../src/utils/env.js';
+import { createSecurityContext } from '../src/security/httpSecurity.js';
 
 const execFileAsync = promisify(execFile);
+loadEnv();
 const HTTP_PORT = Number(process.env.PORT) || 5070;
 const HTTPS_PORT = Number(process.env.HTTPS_PORT) || 5443;
+const security = createSecurityContext(process.env, { httpPort: HTTP_PORT, httpsPort: HTTPS_PORT });
 
-function canBind(port) {
+function canBind(port, host) {
   return new Promise((resolve) => {
     const server = net.createServer();
     server.once('error', (err) => resolve({ free: false, error: err }));
     server.once('listening', () => {
       server.close(() => resolve({ free: true }));
     });
-    server.listen(port, '0.0.0.0');
+    server.listen(port, host);
   });
 }
 
@@ -54,7 +58,7 @@ async function assertPortFree(port, label) {
     return false;
   }
 
-  const check = await canBind(port);
+  const check = await canBind(port, security.bindHost);
   if (check.free) return true;
 
   console.log('');
@@ -71,7 +75,7 @@ if (!okHttp || !okHttps) {
   process.exit(1);
 }
 
-console.log(`[Samuel boot] Portas livres: HTTP ${HTTP_PORT}, HTTPS ${HTTPS_PORT}. Iniciando servidor...`);
+console.log(`[Samuel boot] Portas livres em ${security.bindHost}: HTTP ${HTTP_PORT}, HTTPS ${HTTPS_PORT}. Iniciando servidor...`);
 
 const child = spawn(process.execPath, ['src/server.js'], {
   stdio: 'inherit',

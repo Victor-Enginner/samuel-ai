@@ -59,7 +59,7 @@ const FORCE_SKIP = new Set(
  * @param {Array}  input.tools      - Tools disponíveis
  * @param {Function} input.onUpdate - Callback para atualizações em tempo real
  */
-export async function runPipeline({ userMessage, sessionId, tools, voice, onUpdate, onStreamToken, isCancelled }) {
+export async function runPipeline({ userMessage, sessionId, tools, voice, onUpdate, onStreamToken, isCancelled, abortSignal }) {
   const audit = createRunAudit({ sessionId, userMessage });
   // Lê o histórico ANTES de salvar a mensagem atual — o planGeneration anexa
   // ctx.userMessage por conta própria; salvar antes duplicava a mensagem no prompt.
@@ -100,6 +100,7 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
     onStreamToken: onStreamToken || null,
     // Barge-in: estágios de streaming checam isto e abortam a geração
     isCancelled: isCancelled || (() => false),
+    abortSignal: abortSignal || null,
     // Histórico desta sessão (sem a mensagem atual)
     history: sessionHistory,
     // Resumo rolante da conversa mais antiga desta sessão (null no começo)
@@ -124,6 +125,10 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
   // Executa cada estágio em sequência
   const pipelineStart = Date.now();
   for (const stage of STAGES) {
+    if (ctx.isCancelled() || ctx.abortSignal?.aborted) {
+      ctx.cancelled = true;
+      break;
+    }
     // Skip explícito: estágios pesados pulados se for mensagem simples OU configurados em SAMUEL_SKIP_STAGES
     if (FORCE_SKIP.has(stage.name)) {
       logger.debug(stage.name, `⏭ pulado (SAMUEL_SKIP_STAGES)`);
@@ -155,6 +160,11 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
 
       recordStage(audit, { name: stage.name, ms });
     } catch (err) {
+      if (ctx.isCancelled() || ctx.abortSignal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+        ctx.cancelled = true;
+        recordStage(audit, { name: stage.name, ms: Date.now() - start, stopped: true, reason: 'cancelled' });
+        break;
+      }
       logger.error(stage.name, `✗ Erro: ${err.message}`);
       trackEvent('error', { stage: stage.name, message: err.message });
       ctx.error = err;
@@ -163,6 +173,11 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
     }
   }
   trackEvent('pipeline_run', { ms: Date.now() - pipelineStart, emotion: ctx.emotion || 'neutral' });
+
+  if (ctx.cancelled) {
+    finishRunAudit(audit, { ctx, finalResponse: '' });
+    return { message: '', toolsUsed: [], cancelled: true };
+  }
 
   // Verifica padrões repetitivos em background — não bloqueia a resposta
   setImmediate(() => {
@@ -235,14 +250,27 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
   const finishedAudit = finishRunAudit(audit, { ctx, finalResponse });
   if (finishedAudit) logger.debug('audit', `run ${finishedAudit.id} ${finishedAudit.status} ${finishedAudit.totalMs}ms`);
 
-  // Extrai URLs de imagens geradas por ferramentas (ex: gerar_imagem)
-  const images = (ctx.toolResults || [])
-    .filter(tr => tr?.result?.imageUrl)
-    .map(tr => tr.result.imageUrl);
+  // Mídia gerada por ferramentas. Mantém `images` por compatibilidade e expõe
+  // um contrato único para imagem e vídeo na interface.
+  const media = [];
+  for (const entry of ctx.toolResults || []) {
+    const result = entry?.result;
+    if (!result) continue;
+    const imageUrls = Array.isArray(result.images) ? result.images : (result.imageUrl ? [result.imageUrl] : []);
+    for (const url of imageUrls) media.push({ type: 'image', url, provider: result.provider || null });
+    if (result.videoUrl) media.push({ type: 'video', url: result.videoUrl, provider: result.provider || null });
+  }
+  const uniqueMedia = media.filter((item, index, items) =>
+    typeof item.url === 'string' && items.findIndex(other => other.type === item.type && other.url === item.url) === index
+  );
+  const images = uniqueMedia.filter(item => item.type === 'image').map(item => item.url);
+  const videos = uniqueMedia.filter(item => item.type === 'video').map(item => item.url);
 
   return {
     message: finalResponse,
     toolsUsed: ctx.toolsUsed,
+    media: uniqueMedia.length > 0 ? uniqueMedia : undefined,
     images: images.length > 0 ? images : undefined,
+    videos: videos.length > 0 ? videos : undefined,
   };
 }

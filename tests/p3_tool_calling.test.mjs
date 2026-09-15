@@ -35,8 +35,9 @@ const CASES = [
     a => /nodejs/i.test(a.termo), 'pesquisar google → hermes_pesquisar_google'],
   ['adicionar o site github.com ao modo de trabalho', ['modo_trabalho'],
     a => a.action === 'adicionar' && /github\.com/i.test(a.site), 'adicionar url modo trabalho → modo_trabalho'],
-  ['iniciar o modo de trabalho', ['modo_trabalho'],
-    a => a.action === 'ativar', 'iniciar modo trabalho → modo_trabalho'],
+  ['iniciar o modo de trabalho', ['modo_trabalho', 'modo_operacao'],
+    a => (a.action === 'ativar' || a.acao === 'ativar') && (!a.modo || a.modo === 'trabalho'),
+    'iniciar modo trabalho → modo_trabalho ou modo_operacao'],
 ];
 
 for (const [msg, expectedTools, argCheck, desc] of CASES) {

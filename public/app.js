@@ -17,6 +17,38 @@ const state = {
   mode:       'chat',
 };
 
+async function exchangeAccessCode(code) {
+  if (!code) return false;
+  try {
+    const response = await fetch('/api/auth/bootstrap', {
+      method: 'POST',
+      headers: { 'X-Samuel-Token': code },
+      credentials: 'same-origin',
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function bootstrapSecurity() {
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const accessCode = hash.get('access_token') || hash.get('token');
+  if (accessCode) {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    if (await exchangeAccessCode(accessCode)) return true;
+  }
+
+  try {
+    const status = await fetch('/api/auth/status', { credentials: 'same-origin' });
+    if (status.ok) return true;
+  } catch { /* solicita o código abaixo */ }
+
+  const typed = window.prompt('Digite o código de acesso exibido ao iniciar o Samuel:');
+  if (!typed) return false;
+  return exchangeAccessCode(typed.trim());
+}
+
 function makeSessionId() {
   return `s_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -74,6 +106,7 @@ async function loadSettings() {
 const $ = id => document.getElementById(id);
 const chatBox          = $('chatBox');
 const messageInput     = $('messageInput');
+const sendBtn          = $('sendBtn');
 const statusDot        = $('statusDot');
 const statusText       = $('statusText');
 const logoCore         = $('logoCore');
@@ -155,8 +188,6 @@ async function loadMicDevices() {
     }
   } catch { /* silencioso */ }
 }
-loadMicDevices();
-
 function updateClock() {
   const now = new Date();
   const dateEl = $('clockDate');
@@ -230,7 +261,7 @@ function getWSUrl() {
 function connect() {
   state.ws = new WebSocket(getWSUrl());
   state.ws.onopen    = () => { state.connected = true;  setStatus('connected', 'ONLINE'); };
-  state.ws.onclose   = () => { state.connected = false; setStatus('disconnected', 'OFFLINE'); setTimeout(connect, 3000); };
+  state.ws.onclose   = () => { state.connected = false; setGenerating(false); setStatus('disconnected', 'OFFLINE'); setTimeout(connect, 3000); };
   state.ws.onmessage = (ev) => {
     try {
       const d = JSON.parse(ev.data);
@@ -269,6 +300,7 @@ function handleMsg(data) {
       }
       break;
     case 'thinking':
+      setGenerating(true);
       setStatus('thinking', 'PROCESSANDO');
       logoCore.classList.add('thinking');
       showThinking('ANALISANDO...');
@@ -276,6 +308,12 @@ function handleMsg(data) {
       break;
     case 'update':
       updateThinking(data.message || 'EXECUTANDO...');
+      break;
+    case 'router_status':
+      if (!data.sessionId || data.sessionId === state.sessionId) {
+        showThinking(data.message || 'ESCOLHENDO A MELHOR OPÇÃO...');
+        updateThinking(data.message || 'ESCOLHENDO A MELHOR OPÇÃO...');
+      }
       break;
     case 'stt_loading':
       voiceLabel.textContent = 'WHISPER: BAIXANDO MODELO...';
@@ -319,7 +357,7 @@ function handleMsg(data) {
     case 'generation_cancelled':
       removeThinking();
       logoCore.classList.remove('thinking');
-      state.thinking = false;
+      setGenerating(false);
       setStatus('connected', 'ONLINE');
       bgState('idle');
       break;
@@ -339,12 +377,13 @@ function handleMsg(data) {
       break;
     case 'response':
       removeThinking();
+      setGenerating(false);
       logoCore.classList.remove('thinking');
       setStatus('connected', 'ONLINE');
       if (_streamingEl) {
-        finalizeStreamingMessage(data.toolsUsed);
+        finalizeStreamingMessage(data.toolsUsed, data.media);
       } else {
-        addMessage('ai', data.message, data.toolsUsed);
+        addMessage('ai', data.message, data.toolsUsed, data.media);
         bgState('speaking');
       }
       updateOllamaChip(); // atualiza o chip do modelo na hora (quem respondeu)
@@ -355,6 +394,7 @@ function handleMsg(data) {
       break;
     case 'error':
       removeThinking();
+      setGenerating(false);
       logoCore.classList.remove('thinking');
       setStatus('connected', 'ONLINE');
       addMessage('ai', `❌ ${data.message}`);
@@ -673,6 +713,22 @@ function interruptSamuel(reason = 'barge_in') {
   }
 }
 
+function setGenerating(active) {
+  state.thinking = !!active;
+  if (!sendBtn) return;
+  sendBtn.classList.toggle('cancel-mode', state.thinking);
+  sendBtn.textContent = state.thinking ? '■' : '⏎';
+  sendBtn.title = state.thinking ? 'Parar resposta' : 'Enviar [Enter]';
+  sendBtn.setAttribute('aria-label', sendBtn.title);
+}
+
+function cancelGeneration() {
+  if (!state.thinking || state.ws?.readyState !== WebSocket.OPEN) return;
+  updateThinking('PARANDO...');
+  sendBtn.title = 'Parando…';
+  state.ws.send(JSON.stringify({ type: 'cancel_generation', sessionId: state.sessionId }));
+}
+
 function sendMessage(text) {
   const msg = (text !== undefined ? text : messageInput.value).trim();
   if (!msg || !state.connected || state.thinking) return;
@@ -682,7 +738,7 @@ function sendMessage(text) {
   if (text === undefined) { messageInput.value = ''; autoResize(); }
   const voice = state.voice || 'jarvis';
   state.ws.send(JSON.stringify({ type: 'chat', message: msg, voice, sessionId: state.sessionId }));
-  state.thinking = true;
+  setGenerating(true);
 }
 window.sendQuick = (text) => sendMessage(text);
 
@@ -699,7 +755,7 @@ async function clearConversation() {
 
   state.sessionId = makeSessionId();
   localStorage.setItem('samuelSessionId', state.sessionId);
-  state.thinking = false;
+  setGenerating(false);
   removeThinking();
   stopCurrentAudio();
   chatBox.querySelectorAll('.message, .notice-bar, .thinking-row').forEach(el => el.remove());
@@ -721,7 +777,49 @@ function hideWelcome() {
   }
 }
 
-function addMessage(role, content, toolsUsed = []) {
+function safeMediaUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'https:' ? url.toString() : null;
+  } catch { return null; }
+}
+
+function appendMedia(wrap, media = []) {
+  const valid = Array.isArray(media)
+    ? media.map(item => ({ ...item, url: safeMediaUrl(item?.url) })).filter(item => item.url && ['image', 'video'].includes(item.type))
+    : [];
+  if (!valid.length) return;
+
+  const gallery = document.createElement('div');
+  gallery.className = 'generated-media';
+  valid.forEach(item => {
+    const card = document.createElement('div');
+    card.className = `generated-media-card ${item.type}`;
+    let preview;
+    if (item.type === 'video') {
+      preview = document.createElement('video');
+      preview.controls = true;
+      preview.preload = 'metadata';
+      preview.playsInline = true;
+      preview.setAttribute('aria-label', 'Vídeo gerado pelo Samuel');
+    } else {
+      preview = document.createElement('img');
+      preview.loading = 'lazy';
+      preview.alt = 'Imagem gerada pelo Samuel';
+    }
+    preview.src = item.url;
+    const open = document.createElement('a');
+    open.href = item.url;
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    open.textContent = item.type === 'video' ? 'Abrir vídeo' : 'Abrir imagem';
+    card.append(preview, open);
+    gallery.appendChild(card);
+  });
+  wrap.appendChild(gallery);
+}
+
+function addMessage(role, content, toolsUsed = [], media = []) {
   const wrap   = document.createElement('div');
   wrap.className = `message ${role}`;
 
@@ -750,6 +848,8 @@ function addMessage(role, content, toolsUsed = []) {
     });
     wrap.appendChild(tools);
   }
+
+  appendMedia(wrap, media);
 
   chatBox.appendChild(wrap);
   scrollBottom();
@@ -782,7 +882,6 @@ function updateThinking(label) {
 function removeThinking() {
   state.thinkingEl?.remove();
   state.thinkingEl = null;
-  state.thinking   = false;
 }
 
 function setStatus(type, text) {
@@ -821,7 +920,7 @@ function appendStreamToken(token) {
   scrollBottom();
 }
 
-function finalizeStreamingMessage(toolsUsed = []) {
+function finalizeStreamingMessage(toolsUsed = [], media = []) {
   if (!_streamingEl) return;
   _streamingEl.classList.remove('streaming');
   if (toolsUsed.length > 0) {
@@ -835,6 +934,7 @@ function finalizeStreamingMessage(toolsUsed = []) {
     });
     _streamingEl.appendChild(tools);
   }
+  appendMedia(_streamingEl, media);
   _streamingEl     = null;
   _streamingBubble = null;
 }
@@ -972,9 +1072,199 @@ $('installBtn')?.addEventListener('click', async () => {
 });
 
 // ─── Modal settings ───────────────────────────────────
-$('settingsBtn').addEventListener('click', () => $('modalOverlay').classList.add('open'));
-$('modalClose').addEventListener('click',  () => $('modalOverlay').classList.remove('open'));
-$('modalOverlay').addEventListener('click', e => { if (e.target === $('modalOverlay')) $('modalOverlay').classList.remove('open'); });
+let _aiRefreshTimer = null;
+
+const AI_SERVICE_NAMES = {
+  groq: 'Groq', gemini: 'Gemini', mistral: 'Mistral', openai: 'OpenAI',
+  openrouter: 'OpenRouter', huggingface: 'Hugging Face', ollama: 'Modelos locais',
+  odysseus: 'Odysseus',
+};
+const AI_PROFILE_NAMES = {
+  fast: 'Conversa rápida', simple: 'Conversa', tools: 'Comandos e ações',
+  complex: 'Tarefas longas', reasoning: 'Análise profunda', code: 'Código', vision: 'Imagens e tela',
+};
+
+function aiServiceKey(name = '') {
+  if (name.startsWith('groq')) return 'groq';
+  if (name.startsWith('gemini')) return 'gemini';
+  if (name.startsWith('or_')) return 'openrouter';
+  if (name.startsWith('ollama')) return 'ollama';
+  return name;
+}
+
+function aiServiceName(name) {
+  const key = aiServiceKey(name);
+  return AI_SERVICE_NAMES[key] || String(key || 'Serviço').replace(/[_-]+/g, ' ');
+}
+
+function compactNumber(value) {
+  const number = Number(value) || 0;
+  return new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format(number);
+}
+
+function knownCost(value) {
+  const number = Number(value) || 0;
+  if (number === 0) return 'US$ 0,00';
+  if (number < 0.01) return `US$ ${number.toFixed(4).replace('.', ',')}`;
+  return `US$ ${number.toFixed(2).replace('.', ',')}`;
+}
+
+function safeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#039;');
+}
+
+function setSettingsTab(tabName) {
+  document.querySelectorAll('.settings-tab').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tabName));
+  document.querySelectorAll('.settings-pane').forEach(pane => pane.classList.toggle('active', pane.id === `tab-${tabName}`));
+  clearInterval(_aiRefreshTimer);
+  _aiRefreshTimer = null;
+  if (tabName === 'ia') {
+    loadAIDashboard();
+    _aiRefreshTimer = setInterval(loadAIDashboard, 10000);
+  }
+}
+
+function openSettings(tabName = 'voz') {
+  $('modalOverlay').classList.add('open');
+  setSettingsTab(tabName);
+}
+
+function closeSettings() {
+  $('modalOverlay').classList.remove('open');
+  clearInterval(_aiRefreshTimer);
+  _aiRefreshTimer = null;
+}
+
+function groupAIServices(stats) {
+  const groups = new Map();
+  const get = name => {
+    const key = aiServiceKey(name);
+    if (!groups.has(key)) groups.set(key, {
+      key, name: aiServiceName(name), availableCount: 0, coolingCount: 0,
+      healthTotal: 0, healthSamples: 0, calls: 0, responses: 0, failures: 0,
+      totalTokens: 0, costUsd: 0, unpricedResponses: 0, latencyTotal: 0, latencySamples: 0,
+    });
+    return groups.get(key);
+  };
+
+  for (const service of stats.providers || []) {
+    const group = get(service.name);
+    if (service.available) group.availableCount++;
+    if (service.available && service.cooling) group.coolingCount++;
+    if (Number.isFinite(Number(service.health))) {
+      group.healthTotal += Number(service.health);
+      group.healthSamples++;
+    }
+  }
+  for (const usage of stats.usage?.today?.providers || []) {
+    const group = get(usage.provider);
+    group.calls += Number(usage.calls) || 0;
+    group.responses += Number(usage.responses) || 0;
+    group.failures += Number(usage.failures) || 0;
+    group.totalTokens += Number(usage.totalTokens) || 0;
+    group.costUsd += Number(usage.costUsd) || 0;
+    group.unpricedResponses += Number(usage.unpricedResponses) || 0;
+    if (usage.avgLatencyMs && usage.responses) {
+      group.latencyTotal += Number(usage.avgLatencyMs) * Number(usage.responses);
+      group.latencySamples += Number(usage.responses);
+    }
+  }
+  return [...groups.values()].map(group => ({
+    ...group,
+    available: group.availableCount > 0,
+    waiting: group.availableCount > 0 && group.coolingCount >= group.availableCount,
+    health: group.healthSamples ? Math.round(group.healthTotal / group.healthSamples) : 0,
+    avgLatencyMs: group.latencySamples ? Math.round(group.latencyTotal / group.latencySamples) : 0,
+  })).sort((a, b) => b.calls - a.calls || Number(b.available) - Number(a.available) || a.name.localeCompare(b.name));
+}
+
+function renderBudget(elementPrefix, budget) {
+  const text = $(`${elementPrefix}BudgetText`);
+  const fill = $(`${elementPrefix}BudgetFill`);
+  if (!text || !fill) return;
+  fill.className = 'ai-meter-fill';
+  if (!budget?.enabled) {
+    text.textContent = 'Não configurado';
+    fill.style.width = '0%';
+    return;
+  }
+  text.textContent = `${knownCost(budget.spentUsd)} de ${knownCost(budget.limitUsd)} · ${Math.round(budget.percent)}%`;
+  fill.style.width = `${Math.min(100, Math.max(0, budget.percent))}%`;
+  if (budget.status === 'warning') fill.classList.add('warning');
+  if (budget.status === 'exceeded') fill.classList.add('exceeded');
+}
+
+function renderAIDashboard(stats) {
+  const today = stats.usage?.today || {};
+  const groups = groupAIServices(stats);
+  $('aiAvailable').textContent = `${groups.filter(group => group.available).length}/${groups.length}`;
+  $('aiCallsToday').textContent = compactNumber(today.calls);
+  $('aiTextToday').textContent = compactNumber(today.totalTokens);
+  $('aiCostToday').textContent = knownCost(today.costUsd);
+  $('aiUpdatedAt').textContent = `Atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+
+  renderBudget('aiDaily', stats.usage?.budget?.daily);
+  renderBudget('aiMonthly', stats.usage?.budget?.monthly);
+  const partial = (today.unpricedResponses || 0) > 0;
+  $('aiCoverageNote').textContent = partial
+    ? `${today.unpricedResponses} resposta(s) sem tarifa informada. O custo mostrado é parcial.`
+    : 'Todos os custos registrados hoje estão cobertos pelas tarifas conhecidas.';
+
+  $('aiServiceTable').innerHTML = groups.map(group => {
+    const stateClass = group.waiting ? 'waiting' : group.available ? 'online' : '';
+    const stateLabel = group.waiting ? 'Em espera' : group.available ? 'Disponível' : 'Indisponível';
+    const costLabel = group.unpricedResponses > 0
+      ? (group.costUsd > 0 ? `${knownCost(group.costUsd)} + parcial` : 'Não informado')
+      : knownCost(group.costUsd);
+    return `<div class="ai-service-row">
+      <div class="ai-service-top">
+        <span class="ai-service-dot ${stateClass}"></span>
+        <strong class="ai-service-name">${safeHtml(group.name)}</strong>
+        <span class="ai-service-status ${stateClass}">${stateLabel}</span>
+      </div>
+      <div class="ai-service-metrics">
+        <span class="ai-service-metric"><small>SAÚDE</small><strong>${group.health}%</strong></span>
+        <span class="ai-service-metric"><small>RESPOSTAS</small><strong>${group.responses}</strong></span>
+        <span class="ai-service-metric"><small>FALHAS</small><strong>${group.failures}</strong></span>
+        <span class="ai-service-metric"><small>TEMPO MÉDIO</small><strong>${group.avgLatencyMs ? `${group.avgLatencyMs} ms` : '—'}</strong></span>
+        <span class="ai-service-metric"><small>TEXTO</small><strong>${compactNumber(group.totalTokens)}</strong></span>
+        <span class="ai-service-metric"><small>CUSTO</small><strong>${safeHtml(costLabel)}</strong></span>
+      </div>
+    </div>`;
+  }).join('') || '<div class="ai-empty">Nenhum serviço configurado.</div>';
+
+  $('aiRoutes').innerHTML = (stats.routing?.routes || []).map(route => {
+    const path = [...new Set((route.providers || []).map(aiServiceName))];
+    return `<div class="ai-route-row">
+      <div class="ai-route-label">${safeHtml(AI_PROFILE_NAMES[route.profile] || route.profile)}</div>
+      <div class="ai-route-path">${safeHtml(path.join(' → ') || 'Nenhuma opção disponível')}</div>
+    </div>`;
+  }).join('') || '<div class="ai-empty">Nenhuma ordem disponível.</div>';
+}
+
+async function loadAIDashboard() {
+  const button = $('aiRefreshBtn');
+  if (button?.classList.contains('loading')) return;
+  button?.classList.add('loading');
+  try {
+    const response = await fetch('/api/providers');
+    if (!response.ok) throw new Error('Falha ao consultar');
+    renderAIDashboard(await response.json());
+  } catch {
+    $('aiUpdatedAt').textContent = 'Não foi possível atualizar agora.';
+  } finally {
+    button?.classList.remove('loading');
+  }
+}
+
+$('settingsBtn').addEventListener('click', () => openSettings('voz'));
+$('modalClose').addEventListener('click', closeSettings);
+$('modalOverlay').addEventListener('click', e => { if (e.target === $('modalOverlay')) closeSettings(); });
+document.querySelectorAll('.settings-tab').forEach(btn => btn.addEventListener('click', () => setSettingsTab(btn.dataset.tab)));
+$('aiRefreshBtn')?.addEventListener('click', loadAIDashboard);
+$('ollamaChip')?.addEventListener('click', () => openSettings('ia'));
 
 // ─── Voice Cards ─────────────────────────────────────
 function initVoiceCards() {
@@ -1117,7 +1407,7 @@ async function checkWhisperAvailable() {
 }
 
 // ─── Event listeners ──────────────────────────────────
-$('sendBtn').addEventListener('click',  () => sendMessage());
+sendBtn.addEventListener('click', () => state.thinking ? cancelGeneration() : sendMessage());
 $('micBtn').addEventListener('click',   toggleMic);
 $('whisperBtn')?.addEventListener('click', startWhisper);
 $('clearChatBtn')?.addEventListener('click', clearConversation);
@@ -1205,9 +1495,16 @@ window._voiceModeStopMic = function() {
   window._vmPendingText = null;
 };
 
-// ─── Carrega configurações do servidor e inicia ───────
+// ─── Autentica, carrega configurações e inicia ────────
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
-loadSettings().finally(() => {
+bootstrapSecurity().then(async authenticated => {
+  if (!authenticated) {
+    setStatus('disconnected', 'BLOQUEADO');
+    addNotice('Acesso não liberado. Recarregue a página e informe o código exibido ao iniciar o Samuel.');
+    return;
+  }
+  await loadSettings();
+  await loadMicDevices();
   updateClock();
   updateOllamaChip();
   updateModeChip();

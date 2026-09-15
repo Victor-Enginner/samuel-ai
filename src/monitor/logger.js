@@ -3,6 +3,8 @@
  * Logs estruturados com níveis, persistência em SQLite e detecção de processos suspeitos
  */
 
+import { redactSecrets } from '../security/httpSecurity.js';
+
 const LEVELS = { DEBUG: 0, INFO: 1, WARN: 2, ALERT: 3, ERROR: 4 };
 
 const COLORS = {
@@ -45,21 +47,24 @@ function writeLog(level, module, message, data = null) {
   const c   = COLORS[level] || '';
   const r   = COLORS.RESET;
 
-  const extra = data ? ` ${typeof data === 'object' ? JSON.stringify(data) : data}` : '';
-  console.log(`${c}[${level.padEnd(5)}]${r} ${iso} [${module}]${r} ${message}${extra}`);
+  const safeMessage = redactSecrets(String(message ?? ''));
+  const safeData = data == null ? null : redactSecrets(data);
+
+  const extra = safeData ? ` ${typeof safeData === 'object' ? JSON.stringify(safeData) : safeData}` : '';
+  console.log(`${c}[${level.padEnd(5)}]${r} ${iso} [${module}]${r} ${safeMessage}${extra}`);
 
   if (_db) {
     try {
       _db.run(
         'INSERT INTO logs (level, module, message, data, timestamp) VALUES (?, ?, ?, ?, ?)',
-        [level, module, message, data ? JSON.stringify(data) : null, ts]
+        [level, module, safeMessage, safeData ? JSON.stringify(safeData) : null, ts]
       );
     } catch { /* evita loop infinito se o banco falhar */ }
   }
 
   // Notificação em tempo real via WebSocket apenas para ALERT e ERROR
   if (_broadcast && (level === 'ALERT' || level === 'ERROR')) {
-    _broadcast({ type: 'log_alert', level, module, message, data, timestamp: ts });
+    _broadcast({ type: 'log_alert', level, module, message: safeMessage, data: safeData, timestamp: ts });
   }
 }
 

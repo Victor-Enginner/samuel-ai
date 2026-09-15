@@ -111,10 +111,9 @@ export async function queryRewrite(ctx) {
     .replace('{MESSAGE}', ctx.userMessage.trim());
 
   try {
-    const raw = await Promise.race([
-      callLLMText(prompt, '', 80, { profile: 'fast' }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('rewrite timeout')), TIMEOUT_MS)),
-    ]);
+    const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
+    const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, timeoutSignal]) : timeoutSignal;
+    const raw = await callLLMText(prompt, '', 80, { profile: 'fast', signal, sessionId: ctx.sessionId });
 
     const rewritten = sanitizeRewrite(raw, ctx.userMessage);
     if (!rewritten) return {};
@@ -123,6 +122,7 @@ export async function queryRewrite(ctx) {
     logger.info('queryRewrite', `"${ctx.userMessage.slice(0, 50)}" → "${rewritten.slice(0, 80)}"`);
     return { context: { effectiveMessage: rewritten, queryRewritten: true } };
   } catch (err) {
+    if (ctx.abortSignal?.aborted) throw err;
     logger.warn('queryRewrite', `falhou (mantendo original): ${err.message?.slice(0, 60)}`);
     return {};
   }

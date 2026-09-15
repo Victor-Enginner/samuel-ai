@@ -37,6 +37,7 @@ const MODES = {
       'browser_search',
       'browser_open',
       'gerar_imagem',
+      'gerar_video',
       'auditoria_pipeline',
       'modo_operacao',
     ],
