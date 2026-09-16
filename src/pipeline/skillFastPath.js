@@ -551,6 +551,20 @@ function _matchMediaGenerativaCommand(normMsg) {
   return null;
 }
 
+function _matchSelfHealingCommand(normMsg) {
+  if (_isQuestion(normMsg)) return null;
+  if (/\b(reparar\s+sistema|reparar\s+ferramentas|autocura|auto-cura|corrigir\s+erros|limpar\s+travas|reparar\s+skills)\b/.test(normMsg)) {
+    return { action: 'reparar_sistema' };
+  }
+  if (/\b(saude\s+do\s+sistema|saúde\s+do\s+sistema|status\s+de\s+saude|status\s+de\s+saúde|integridade\s+do\s+sistema|score\s+de\s+saude)\b/.test(normMsg)) {
+    return { action: 'status_saude' };
+  }
+  if (/\b(diagnostico\s+geral|diagnóstico\s+geral|auto\s*diagnostico|auto-diagnostico|auto\s*diagnóstico|auto-diagnóstico|auditar\s+saude|verificar\s+saude)\b/.test(normMsg)) {
+    return { action: 'diagnostico_geral' };
+  }
+  return null;
+}
+
 export async function skillFastPath(ctx) {
   const sid     = ctx.sessionId || 'default';
   // Versão autocontida do queryRewrite — "fecha ele" já chega como "fecha o spotify"
@@ -598,6 +612,17 @@ export async function skillFastPath(ctx) {
       tool: 'media_generativa',
       args: { action: mediaCmd.action, estilo: mediaCmd.estilo, descricao: mediaCmd.descricao },
       label: `Estúdio Mídia (${mediaCmd.action})`
+    }], ctx);
+  }
+
+  // 0.12. Self-Correction & Self-Healing Loop (Estágio 16)
+  const healCmd = _matchSelfHealingCommand(normMsg);
+  if (healCmd) {
+    console.log(`  [skillFastPath] ⚡ Self-Healing Loop: action=${healCmd.action}`);
+    return await _runActions([{
+      tool: 'auto_diagnostico_healing',
+      args: { action: healCmd.action },
+      label: `Auto-cura e Diagnóstico (${healCmd.action})`
     }], ctx);
   }
 

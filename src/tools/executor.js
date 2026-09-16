@@ -4,6 +4,7 @@
 
 import { healSkill, isHealable } from './healer.js';
 import { validateToolArgs } from './catalog.js';
+import { autoRepairArgs, diagnoseAndSelfHeal } from './selfHealing.js';
 
 const MAX_RETRIES = 3;
 const TIMEOUT_MS = 30000;
@@ -47,7 +48,7 @@ async function runWithTimeout(operation, timeoutMs) {
 }
 
 /**
- * Executa uma tool pelo nome com retry automático
+ * Executa uma tool pelo nome com retry automático e self-healing
  * @param {string} toolName - Nome da tool
  * @param {Object} args - Argumentos para a tool
  * @param {Array} tools - Lista de tools disponíveis
@@ -59,27 +60,36 @@ export async function executeTool(toolName, args, tools) {
     return { error: `Tool "${toolName}" não encontrada.` };
   }
 
-  const validation = validateToolArgs(tool, args || {});
+  // Auto-reparo de argumentos (Pipeline 16: Self-Correction)
+  let currentArgs = args || {};
+  let validation = validateToolArgs(tool, currentArgs);
   if (!validation.ok) {
-    return {
-      error: `Argumentos inválidos para "${toolName}": ${validation.errors.join(' ')}`,
-      validationErrors: validation.errors,
-    };
+    const repaired = autoRepairArgs(tool, currentArgs);
+    const retryValidation = validateToolArgs(tool, repaired);
+    if (retryValidation.ok) {
+      console.log(`  [executor] 🩹 Argumentos auto-reparados para "${toolName}":`, repaired);
+      currentArgs = repaired;
+      validation = retryValidation;
+    } else {
+      return {
+        error: `Argumentos inválidos para "${toolName}": ${validation.errors.join(' ')}`,
+        validationErrors: validation.errors,
+      };
+    }
   }
 
   let lastError;
-  let currentArgs = args;
   let maxRetries = MAX_RETRIES;
 
   // Tools podem declarar o próprio teto (ex.: python_skill com system_audit ~25s);
   // senão vale o teto global de 30s
   let timeoutMs = TIMEOUT_MS;
   try {
-    if (typeof tool.timeoutMs === 'function')    timeoutMs = tool.timeoutMs(args) || TIMEOUT_MS;
+    if (typeof tool.timeoutMs === 'function')    timeoutMs = tool.timeoutMs(currentArgs) || TIMEOUT_MS;
     else if (typeof tool.timeoutMs === 'number') timeoutMs = tool.timeoutMs;
   } catch { /* mantém o padrão */ }
   try {
-    const configured = typeof tool.maxRetries === 'function' ? tool.maxRetries(args) : tool.maxRetries;
+    const configured = typeof tool.maxRetries === 'function' ? tool.maxRetries(currentArgs) : tool.maxRetries;
     if (Number.isInteger(configured)) maxRetries = Math.min(MAX_RETRIES, Math.max(1, configured));
   } catch { /* mantém o padrão */ }
 
@@ -103,7 +113,6 @@ export async function executeTool(toolName, args, tools) {
       lastError = err;
 
       // Timeout é erro de TEMPO, não de código: re-tentar só repete a espera
-      // (3x15s = 45s perdidos) e o healer "consertaria" uma skill saudável.
       if (err.timedOut || /^Timeout após/.test(err.message)) {
         console.warn(`  [executor] Tool ${toolName} excedeu o tempo limite — sem retry/healer.`);
         return { error: err.message };
@@ -126,10 +135,11 @@ export async function executeTool(toolName, args, tools) {
     }
   }
 
-  // Self-healing: se for python_skill com arquivo conhecido, tenta auto-corrigir
-  if (isHealable(toolName, args)) {
-    const { result, healed } = await healSkill(args.skill, args.args || {}, lastError?.message || 'Erro desconhecido');
-    if (healed) return result;
+  // Pipeline 16: Centralized Self-Healing Loop
+  const healAttempt = await diagnoseAndSelfHeal(toolName, currentArgs, lastError, tools);
+  if (healAttempt.healed) {
+    console.log(`  [executor] ✅ Tool "${toolName}" recuperada via self-healing (${healAttempt.strategy})!`);
+    return healAttempt.result;
   }
 
   return { error: `Tool "${toolName}" falhou após ${maxRetries} tentativa${maxRetries === 1 ? '' : 's'}: ${lastError?.message}` };
