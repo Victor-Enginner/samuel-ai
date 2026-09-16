@@ -338,6 +338,8 @@ export async function planGeneration(ctx) {
     writeFileSync('debug_prompt.txt', systemPrompt, 'utf8');
   }
 
+
+
   // Conversa pura (sem ferramentas) + streaming disponível → NÃO geramos aqui (bloqueante).
   // Adiamos para a execução gerar via streaming, fazendo o TTS falar enquanto o modelo
   // escreve. No CPU local isso derruba a latência percebida de ~80s para ~5-10s até a 1ª fala.
@@ -346,7 +348,7 @@ export async function planGeneration(ctx) {
       context: {
         plan: null,
         llmResponse: { content: '' },
-        stream: { messages, profile, maxTokens: 700, temperature },
+        stream: { messages, profile, maxTokens: 4096, temperature },
       },
     };
   }
@@ -358,7 +360,7 @@ export async function planGeneration(ctx) {
     response = await callLLM({
       messages,
       tools: toolDefs,
-      maxTokens: hasTools ? 1024 : 700, // resposta falada não precisa ser tão longa
+      maxTokens: hasTools ? 2048 : 4096, // permite respostas completas e detalhadas sem cortar
       temperature,
       signal: ctx.abortSignal,
       hints: { profile, isSimple: ctx.isSimple, hasTools, intentType: ctx.intentType, sessionId: ctx.sessionId },

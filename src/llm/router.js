@@ -44,7 +44,7 @@ function _requestSignal(signal, timeoutMs) {
 
 // ─── Chamada OpenAI-compatible ────────────────────────────────────────────────
 
-async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], maxTokens = 1024, temperature = 0.7, extraHeaders = {}, timeoutMs = 45000, signal }) {
+async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], maxTokens = 4096, temperature = 0.7, extraHeaders = {}, timeoutMs = 45000, signal }) {
   const body = { model, messages, max_tokens: maxTokens, temperature };
 
   if (tools.length > 0) {
@@ -93,7 +93,7 @@ async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], 
 // o prompt do Samuel (25 ferramentas + persona + histórico facilmente passam disso),
 // o que causava TRUNCAMENTO e saída degenerada ("@@@@", idioma errado).
 // Também aplica repeat_penalty e piso de temperatura para evitar colapso em loop.
-async function callOllamaNative({ model, messages, tools = [], maxTokens = 1024, temperature = 0.7, timeoutMs = 120000, numCtx = 8192, signal }) {
+async function callOllamaNative({ model, messages, tools = [], maxTokens = 4096, temperature = 0.7, timeoutMs = 120000, numCtx = 8192, signal }) {
   const base = _ollamaNativeBase();
   const body = {
     model,
@@ -1138,7 +1138,7 @@ export async function callLLM(args) {
 
 // ─── Streaming ────────────────────────────────────────────────────────────────
 
-async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens = 1024, temperature = 0.7, timeoutMs = 45000, signal }) {
+async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens = 4096, temperature = 0.7, timeoutMs = 45000, signal }) {
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method:  'POST',
     headers: {
@@ -1189,7 +1189,7 @@ async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens
 // Crucial para a velocidade percebida: o servidor dispara TTS por frase enquanto o
 // modelo gera, então o Samuel começa a FALAR em ~5-10s em vez de esperar a geração
 // inteira (~80s) no CPU. Usa num_ctx alto (evita o truncamento que causava "@@@@").
-async function* streamOllamaNative({ model, messages, maxTokens = 512, temperature = 0.7, numCtx = 8192, timeoutMs = 120000, signal }) {
+async function* streamOllamaNative({ model, messages, maxTokens = 4096, temperature = 0.7, numCtx = 8192, timeoutMs = 120000, signal }) {
   const base = _ollamaNativeBase();
   const response = await fetch(`${base}/api/chat`, {
     method:  'POST',
@@ -1405,7 +1405,7 @@ export async function* callLLMStream(args) {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-export async function callLLMText(prompt, systemPrompt = '', maxTokens = 512, hints = {}) {
+export async function callLLMText(prompt, systemPrompt = '', maxTokens = 2048, hints = {}) {
   const messages = [];
   if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
   messages.push({ role: 'user', content: prompt });

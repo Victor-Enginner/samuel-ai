@@ -32,7 +32,7 @@ const REFUSAL_FALLBACK = process.env.REFUSAL_FALLBACK !== 'false';
  */
 async function streamConversational(ctx) {
   const { messages, profile, temperature } = ctx.stream;
-  const maxTokens = ctx.stream.maxTokens || 700;
+  const maxTokens = ctx.stream.maxTokens || 4096;
   const GUARD_CHARS = 70; // segura ~1 frase curta antes de decidir
 
   let buf = '', full = '', flushed = false, refused = false;
@@ -147,7 +147,7 @@ export async function execution(ctx) {
         console.warn(`  [execution] stream conversacional falhou, fallback: ${streamErr.message?.slice(0, 60)}`);
         const r = await callLLM({
           messages:  ctx.stream.messages,
-          maxTokens: ctx.stream.maxTokens || 700,
+          maxTokens: ctx.stream.maxTokens || 4096,
           signal:    ctx.abortSignal,
           hints:     { profile: ctx.stream.profile, sessionId: ctx.sessionId },
         });
@@ -157,7 +157,7 @@ export async function execution(ctx) {
           console.log('  [execution] ⚠ recusa no fallback — refazendo no Ollama local');
           try {
             const lr = await callLLM({
-              messages: ctx.stream.messages, maxTokens: ctx.stream.maxTokens || 700, signal: ctx.abortSignal,
+              messages: ctx.stream.messages, maxTokens: ctx.stream.maxTokens || 4096, signal: ctx.abortSignal,
               hints: { profile: 'offline', forceLocal: true, sessionId: ctx.sessionId },
             });
             if (lr.content?.trim()) responseText = lr.content;
@@ -276,7 +276,7 @@ export async function execution(ctx) {
 
   if (ctx.onStreamToken) {
     try {
-      for await (const token of callLLMStream({ messages, maxTokens: 512, signal: ctx.abortSignal, hints: execHints })) {
+      for await (const token of callLLMStream({ messages, maxTokens: 2048, signal: ctx.abortSignal, hints: execHints })) {
         if (ctx.isCancelled?.()) { console.log('  [execution] stream abortado (barge-in)'); break; }
         responseText += token;
         ctx.onStreamToken(token);
@@ -285,11 +285,11 @@ export async function execution(ctx) {
     } catch (streamErr) {
       if (ctx.abortSignal?.aborted) throw streamErr;
       console.warn(`  [execution] streaming falhou, fallback: ${streamErr.message?.slice(0, 60)}`);
-      const r = await callLLM({ messages, maxTokens: 512, signal: ctx.abortSignal, hints: execHints });
+      const r = await callLLM({ messages, maxTokens: 2048, signal: ctx.abortSignal, hints: execHints });
       responseText = r.content || 'Tarefa concluída.';
     }
   } else {
-    const r = await callLLM({ messages, maxTokens: 512, signal: ctx.abortSignal, hints: execHints });
+    const r = await callLLM({ messages, maxTokens: 2048, signal: ctx.abortSignal, hints: execHints });
     responseText = r.content || 'Tarefa concluída.';
   }
 
