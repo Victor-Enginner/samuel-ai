@@ -477,11 +477,129 @@ function _matchOperationMode(normMsg) {
   return { acao: 'listar' };
 }
 
+function _matchSecurityAuditCommand(normMsg) {
+  if (_isQuestion(normMsg)) return null;
+
+  if (/\b(auditar|audit|scan|verificar|checar|analisar|analise)\b.*\b(segurança|seguranca|segredo|segredos|chave|chaves|vazamento|sast|vulnerabilidade|vulnerabilidades|env)\b/.test(normMsg) ||
+      /\b(security\s*scan|security\s*audit|sast\s*scan|gitleaks|scan\s*de\s*seguranca|scan\s*de\s*segurança)\b/.test(normMsg)) {
+    
+    if (/\b(segredo|segredos|chave|chaves|vazamento|token|tokens)\b/.test(normMsg)) {
+      return { action: 'scan_secrets' };
+    }
+    if (/\b(sast|codigo|código|vulnerabilidade|vulnerabilidades|brecha|brechas)\b/.test(normMsg)) {
+      return { action: 'sast_audit' };
+    }
+    if (/\b(env|ambiente|configuração|configuracao)\b/.test(normMsg)) {
+      return { action: 'env_check' };
+    }
+    return { action: 'full_audit' };
+  }
+  return null;
+}
+
+function _matchWorkspaceBridgeCommand(normMsg) {
+  if (_isQuestion(normMsg)) return null;
+
+  if (/\b(git\s*status|status\s+do\s+git|como\s+ta\s+o\s+git|comits?\s+pendentes?)\b/.test(normMsg)) {
+    return { action: 'git_status' };
+  }
+  if (/\b(git\s*diff|diferencas\s+do\s+git|diferenças\s+do\s+git|ver\s+diff|mostrar\s+diff)\b/.test(normMsg)) {
+    return { action: 'git_diff' };
+  }
+  if (/\b(comitar|fazer\s+commit|git\s+commit|salvar\s+no\s+git)\b/.test(normMsg)) {
+    return { action: 'git_commit' };
+  }
+  if (/\b(abrir\s+no\s+vscode|abrir\s+projeto\s+no\s+vscode|abrir\s+vscode|vscode\s+abrir)\b/.test(normMsg)) {
+    return { action: 'ide_open' };
+  }
+  if (/\b(resumo\s+do\s+projeto|info\s+do\s+workspace|informacoes\s+do\s+projeto|informações\s+do\s+projeto)\b/.test(normMsg)) {
+    return { action: 'workspace_info' };
+  }
+  return null;
+}
+
+function _matchPublicApisCommand(normMsg) {
+  if (/\b(dolar|dólar|euro|bitcoin|btc|cotacao|cotação|cambio|câmbio|quanto\s+ta\s+o\s+dolar)\b/.test(normMsg)) {
+    return { action: 'cotacao' };
+  }
+  if (/\b(clima|tempo|temperatura|previsao\s+do\s+tempo|previsão\s+do\s+tempo)\b/.test(normMsg)) {
+    let cidade = 'Sao Paulo';
+    const mCity = normMsg.match(/(?:em|de|para)\s+([a-z\s]+)$/i);
+    if (mCity) cidade = mCity[1].trim();
+    return { action: 'clima', cidade };
+  }
+  if (/\b(meu\s+ip|ip\s+publico|ip\s+público|qual\s+meu\s+ip)\b/.test(normMsg)) {
+    return { action: 'ip_info' };
+  }
+  if (/\b(noticias\s+tech|notícias\s+tech|noticias\s+de\s+tecnologia|notícias\s+de\s+tecnologia)\b/.test(normMsg)) {
+    return { action: 'noticias_tech' };
+  }
+  return null;
+}
+
+function _matchMediaGenerativaCommand(normMsg) {
+  if (/\b(status\s+do\s+estudio|status\s+do\s+estúdio|motores\s+de\s+midia|motores\s+de\s+mídia)\b/.test(normMsg)) {
+    return { action: 'status_estudio' };
+  }
+  if (/\b(arte|imagem|desenho|foto)\b.*\b(estilo|no\s+estilo)\b\s*(cyberpunk|anime|realista|render3d|pixelart|aquarela)\b/.test(normMsg)) {
+    const mStyle = normMsg.match(/\b(cyberpunk|anime|realista|render3d|pixelart|aquarela)\b/);
+    const estilo = mStyle ? mStyle[1] : 'cyberpunk';
+    let descricao = normMsg.replace(/^(cria|gere|faça|faca|desenhe|monte)\s+uma?\s+(arte|imagem|foto|desenho)\s+(no\s+estilo|estilo)?\s*\w*\s*/i, '').trim();
+    if (descricao.length < 3) descricao = 'cidade futurista';
+    return { action: 'gerar_arte_estilo', estilo, descricao };
+  }
+  return null;
+}
+
 export async function skillFastPath(ctx) {
   const sid     = ctx.sessionId || 'default';
   // Versão autocontida do queryRewrite — "fecha ele" já chega como "fecha o spotify"
   const rawMsg  = ctx.effectiveMessage || ctx.userMessage;
   const normMsg = _norm(rawMsg);
+
+  // 0.8. DevSecOps & Security Audit (Estágio 11)
+  const secCmd = _matchSecurityAuditCommand(normMsg);
+  if (secCmd) {
+    console.log(`  [skillFastPath] ⚡ Auditoria DevSecOps: action=${secCmd.action}`);
+    return await _runActions([{
+      tool: 'security_audit',
+      args: { action: secCmd.action },
+      label: `Auditoria de segurança (${secCmd.action})`
+    }], ctx);
+  }
+
+  // 0.9. IDE & Workspace Bridge (Estágio 12)
+  const wsCmd = _matchWorkspaceBridgeCommand(normMsg);
+  if (wsCmd) {
+    console.log(`  [skillFastPath] ⚡ Workspace Bridge: action=${wsCmd.action}`);
+    return await _runActions([{
+      tool: 'workspace_bridge',
+      args: { action: wsCmd.action },
+      label: `Automação IDE/Git (${wsCmd.action})`
+    }], ctx);
+  }
+
+  // 0.10. Public APIs Zero Custo (Pilar 6)
+  const apiCmd = _matchPublicApisCommand(normMsg);
+  if (apiCmd) {
+    console.log(`  [skillFastPath] ⚡ Public APIs: action=${apiCmd.action}`);
+    return await _runActions([{
+      tool: 'public_apis',
+      args: { action: apiCmd.action, cidade: apiCmd.cidade },
+      label: `Consulta API (${apiCmd.action})`
+    }], ctx);
+  }
+
+  // 0.11. Mídia Generativa & Estúdio (Pilar 5)
+  const mediaCmd = _matchMediaGenerativaCommand(normMsg);
+  if (mediaCmd) {
+    console.log(`  [skillFastPath] ⚡ Mídia Generativa: action=${mediaCmd.action}`);
+    return await _runActions([{
+      tool: 'media_generativa',
+      args: { action: mediaCmd.action, estilo: mediaCmd.estilo, descricao: mediaCmd.descricao },
+      label: `Estúdio Mídia (${mediaCmd.action})`
+    }], ctx);
+  }
 
   // 0. Há confirmação pendente desta sessão?
   const pending = _pendingConfirm.get(sid);
