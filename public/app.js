@@ -506,10 +506,10 @@ function beginRecognition() {
       if (voiceTranscript) voiceTranscript.textContent = text;
       if (final) voiceLabel.textContent = '✓ CONFIRMADO';
       clearTimeout(silenceTimer);
-      // Auto-finaliza após 1.4s de silêncio
+      // Pausa generosa para não cortar a fala prematuramente
       silenceTimer = setTimeout(() => {
         try { recognition.stop(); } catch {}
-      }, 1400);
+      }, 4500);
     }
   };
 
@@ -1472,15 +1472,12 @@ voiceCancel.addEventListener('click', () => {
   if (_whisperActive) cancelWhisper();
   else stopRecording();
 });
-// Modo imersivo: ENTER envia o texto reconhecido por voz (não há campo visível no orb)
+// Modo imersivo: ENTER envia o texto reconhecido por voz
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.shiftKey) return;
-  if (window.VoiceMode?.isOpen() && window._vmPendingText) {
+  if (window.VoiceMode?.isOpen()) {
     e.preventDefault();
-    const t = window._vmPendingText; window._vmPendingText = null;
-    window.SFX?.confirm();
-    window.VoiceMode?.setState('thinking');
-    sendMessage(t);
+    window._voiceModeConfirm?.();
   }
 });
 messageInput.addEventListener('keydown', e => {
@@ -1494,14 +1491,11 @@ messageInput.addEventListener('keydown', e => {
 messageInput.addEventListener('input', autoResize);
 
 
-// ─── VoiceMode mic ────────────────────────────────────
-// ─── VoiceMode mic & Dialog Controller ────────────────
-let _vmSilenceTimer = null;
+// ─── VoiceMode Mic & Dialog Controller ────────────────
 window._voiceModePendingText = '';
 
 window._voiceModeConfirm = function() {
   const txt = (window._voiceModePendingText || '').trim();
-  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
   if (window._vmRec) {
     try { window._vmRec.stop(); } catch { /* ok */ }
     window._vmRec = null;
@@ -1509,23 +1503,22 @@ window._voiceModeConfirm = function() {
   const btn = document.getElementById('vmMicBtn');
   btn?.classList.remove('listening');
   window.VoiceMode?.showConfirm(false);
-  window.VoiceMode?.setHint('');
 
   if (txt && txt.length > 1 && !txt.startsWith('Ouvindo') && !txt.startsWith('Toque')) {
     window.SFX?.confirm();
     window.VoiceMode?.setState('thinking');
     window.VoiceMode?.setTranscript(`"${txt}"`);
+    window.VoiceMode?.setHint('Samuel pensando na resposta...');
     sendMessage(txt);
     window._voiceModePendingText = '';
   } else {
     window.VoiceMode?.setState('idle');
     window.VoiceMode?.setTranscript('Toque no microfone para falar');
-    window.VoiceMode?.setHint('Fale sua pergunta ou comando para o Samuel');
+    window.VoiceMode?.setHint('Fale no microfone e tecle Enter para enviar');
   }
 };
 
 window._voiceModePauseMic = function() {
-  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
   if (window._vmRec) {
     try { window._vmRec.stop(); } catch { /* ok */ }
     window._vmRec = null;
@@ -1535,18 +1528,17 @@ window._voiceModePauseMic = function() {
   window.VoiceMode?.setState('idle');
   const txt = (window._voiceModePendingText || '').trim();
   if (txt) {
-    window.VoiceMode?.setHint('⏸️ Fala pausada. Tecle Enter ou clique em ✓ para enviar ao Samuel.');
+    window.VoiceMode?.setHint('⏸️ Microfone pausado. Tecle Enter ou clique em ENTER para enviar.');
     window.VoiceMode?.showConfirm(true);
   } else {
     window.VoiceMode?.setTranscript('Toque no microfone para falar');
-    window.VoiceMode?.setHint('');
+    window.VoiceMode?.setHint('Toque no microfone, fale e tecle Enter para enviar');
     window.VoiceMode?.showConfirm(false);
   }
 };
 
-window._voiceModeStartMic = async function() {
+window._voiceModeStartMic = function() {
   window.VoiceMode?.unlockAudio?.();
-  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
 
   // Se já está gravando, aciona a pausa para revisão
   if (window._vmRec) {
@@ -1570,19 +1562,14 @@ window._voiceModeStartMic = async function() {
     orbMicStream = null;
   };
 
-  // Solicita permissão de microfone ao navegador
-  try {
-    if (navigator.mediaDevices?.getUserMedia) {
-      orbMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      window.VoiceMode?.connectMicStream(orbMicStream);
-    }
-  } catch (micErr) {
-    console.warn('[VoiceMode] Permissão de microfone negada ou erro:', micErr);
-    if (micErr.name === 'NotAllowedError' || micErr.name === 'PermissionDeniedError') {
-      window.VoiceMode?.setState('idle');
-      window.VoiceMode?.setTranscript('Microfone bloqueado. Clique no ícone de permissão na barra do navegador para permitir.');
-      return;
-    }
+  // Captura não-bloqueante apenas para alimentar a vibração visual da Orb 3D
+  if (navigator.mediaDevices?.getUserMedia) {
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then(stream => {
+        orbMicStream = stream;
+        window.VoiceMode?.connectMicStream(stream);
+      })
+      .catch(() => { /* opcional — não impede o reconhecimento de voz */ });
   }
 
   const rec = new SR();
@@ -1595,32 +1582,25 @@ window._voiceModeStartMic = async function() {
   window.SFX?.micOn();
   window.VoiceMode?.setState('listening');
   window.VoiceMode?.setTranscript('Ouvindo... Pode falar');
-  window.VoiceMode?.setHint('Fale à vontade. Clique no Mic para pausar ou em ✓ / Enter para enviar.');
+  window.VoiceMode?.setHint('Fale no microfone e clique em ENTER ou tecle Enter no teclado para enviar.');
   window.VoiceMode?.showConfirm(Boolean(window._voiceModePendingText));
 
   rec.onresult = e => {
     let full = '';
-    for (const r of e.results) full += r[0].transcript;
+    for (let i = 0; i < e.results.length; i++) {
+      full += e.results[i][0].transcript + ' ';
+    }
     const txt = full.trim();
     if (txt) {
       window._voiceModePendingText = txt;
-      // Animação com subida de palavras em tempo real
+      // Animação com subida de palavras em tempo real no frame de 3 linhas
       window.VoiceMode?.setTranscript(txt, { live: true });
       window.VoiceMode?.showConfirm(true);
-      window.VoiceMode?.setHint('Pressione Enter ou clique em ✓ para enviar | Toque no Mic para pausar');
-
-      if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
-      // Pausa ampla e confortável (3.8s de silêncio contínuo) antes do auto-envio
-      _vmSilenceTimer = setTimeout(() => {
-        if (window._vmRec && window.VoiceMode?.isOpen()) {
-          window._voiceModeConfirm();
-        }
-      }, 3800);
+      window.VoiceMode?.setHint('Tecle Enter no teclado ou clique no botão ENTER para enviar');
     }
   };
 
   rec.onend = () => {
-    if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
     window._vmRec = null;
     stopOrbMic();
     btn?.classList.remove('listening');
@@ -1628,29 +1608,28 @@ window._voiceModeStartMic = async function() {
 
   rec.onerror = (ev) => {
     console.warn('[VoiceMode] erro:', ev.error);
-    if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
     window._vmRec = null;
     stopOrbMic();
     btn?.classList.remove('listening');
-    window.VoiceMode?.setState('idle');
     if (ev.error === 'not-allowed') {
+      window.VoiceMode?.setState('idle');
       window.VoiceMode?.setTranscript('Microfone bloqueado. Permita o microfone no navegador.');
     } else if (ev.error === 'network') {
       window.VoiceMode?.setTranscript('Erro de rede na voz do Chrome. Acesse via http://localhost:5070 para usar voz sem erro de SSL.');
     } else if (ev.error === 'no-speech') {
       if (!window._voiceModePendingText) {
         window.VoiceMode?.setTranscript('Toque no microfone para falar');
-        window.VoiceMode?.setHint('');
+        window.VoiceMode?.setHint('Toque no microfone, fale e tecle Enter para enviar');
       }
     } else {
-      window.VoiceMode?.setTranscript(`Erro: ${ev.error}. Toque para tentar.`);
+      window.VoiceMode?.setTranscript(`Erro: ${ev.error}. Toque no microfone para tentar.`);
     }
   };
 
   try {
     rec.start();
   } catch (err) {
-    console.error('[VoiceMode] rec.start:', err);
+    console.warn('[VoiceMode] rec.start:', err);
     window._vmRec = null;
     stopOrbMic();
     btn?.classList.remove('listening');

@@ -324,7 +324,9 @@
   }
 
   function showConfirm(show = true) {
-    if (confirmBtn) confirmBtn.style.display = show ? 'flex' : 'none';
+    if (!confirmBtn) return;
+    confirmBtn.classList.toggle('has-text', Boolean(show));
+    confirmBtn.disabled = !show;
   }
 
   function open() {
@@ -335,8 +337,8 @@
     overlay.classList.remove('vm-hidden');
     resizeCanvas();
     setState('idle');
-    setTranscript('Toque no microfone para começar');
-    setHint('');
+    setTranscript('Toque no microfone para falar');
+    setHint('Toque no microfone, fale e tecle Enter para enviar');
     showConfirm(false);
   }
 

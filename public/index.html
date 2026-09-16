@@ -451,21 +451,29 @@
       </button>
     </div>
     <div class="vm-center-ui">
-      <div id="vmTranscript" class="vm-transcript">Toque no microfone para começar</div>
-      <div id="vmHint" class="vm-hint"></div>
+      <div class="vm-frame-container">
+        <div class="vm-frame-header">
+          <span class="vm-frame-tag">LIVE STT // TRANSCRIÇÃO</span>
+          <span class="vm-frame-lines">MÁX 3 LINHAS</span>
+        </div>
+        <div class="vm-frame-body">
+          <div id="vmTranscript" class="vm-transcript">Toque no microfone para falar</div>
+        </div>
+      </div>
+      <div id="vmHint" class="vm-hint">Toque no microfone, fale e tecle Enter para enviar</div>
     </div>
     <div class="vm-controls">
-      <button id="vmMicBtn" class="vm-mic-btn" title="Falar com Samuel">
+      <button id="vmMicBtn" class="vm-mic-btn" title="Falar / Pausar gravação">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
           <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
         </svg>
+        <span class="vm-btn-sublabel">MIC</span>
       </button>
-      <!-- Botão de confirmar envio — aparece apenas enquanto grava -->
-      <button id="vmConfirmBtn" class="vm-confirm-btn" title="Enviar (Enter)" style="display:none">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="20 6 9 17 4 12"/>
-        </svg>
+      <!-- Botão Enter visível no frontend -->
+      <button id="vmConfirmBtn" class="vm-enter-btn" title="Enviar para o Samuel (Enter)" disabled>
+        <span class="vm-enter-icon">↵</span>
+        <span class="vm-enter-text">ENTER</span>
       </button>
     </div>
   </div>
