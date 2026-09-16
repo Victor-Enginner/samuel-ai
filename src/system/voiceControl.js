@@ -4,6 +4,10 @@
  */
 
 export function voiceForEvent(kind, fallback = null, env = process.env) {
+  // Se o usuário selecionou explicitamente uma voz no chat/UI para o evento:
+  if (fallback && (kind === 'normal' || !env[`TTS_VOICE_${String(kind).toUpperCase()}`])) {
+    return String(fallback).toLowerCase();
+  }
   const map = {
     alert: env.TTS_VOICE_ALERT,
     error: env.TTS_VOICE_ERROR,

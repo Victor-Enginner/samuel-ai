@@ -24,6 +24,7 @@ check(voiceForEvent('alert', null, env) === 'jeff', 'alerta usa TTS_VOICE_ALERT'
 check(voiceForEvent('error', null, env) === 'edresson', 'erro usa TTS_VOICE_ERROR');
 check(voiceForEvent('execution', null, env) === 'cadu', 'execucao usa TTS_VOICE_EXECUTION');
 check(voiceForEvent('normal', 'jarvis', {}) === 'jarvis', 'fallback vence quando env nao tem voz');
+check(voiceForEvent('normal', 'cadu', env) === 'cadu', 'escolha explicita do usuario vence env TTS_VOICE');
 check(voiceForEvent('normal', null, {}) === 'faber', 'faber e fallback final');
 
 const status = buildVoiceStatus({ wakeWordRunning: true, env });

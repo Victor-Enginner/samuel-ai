@@ -638,7 +638,7 @@ async function requestHandler(req, res) {
   if (path === '/api/tts/test' && req.method === 'GET') {
     if (!consumeRateLimit(req, res, 'tts-test', RATE_LIMITS.tts)) return;
     const { VOICE_CATALOG } = await import('./tts/index.js');
-    const voiceId = new URL(req.url, 'http://x').searchParams.get('voice') || 'jarvis';
+    const voiceId = new URL(req.url, 'http://x').searchParams.get('voice') || 'faber';
     const preset  = VOICE_CATALOG.find(v => v.id === voiceId);
     const sample  = preset?.sample || 'Olá, eu sou seu assistente.';
     const audioPath = await generateTTS(sample, voiceId);
@@ -916,7 +916,7 @@ function attachWS(server) {
           userMessage,
           sessionId,
           tools,
-          voice: data.voice || process.env.TTS_VOICE || 'jarvis',
+          voice: data.voice || process.env.TTS_VOICE || 'faber',
           onUpdate:      (u) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'update', ...u })); },
           onStreamToken: (t) => { if (!runRef.cancelled && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stream_token', token: t })); },
           isCancelled:   () => !!runRef.cancelled,

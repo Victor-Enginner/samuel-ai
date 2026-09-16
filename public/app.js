@@ -12,7 +12,7 @@ const state = {
   micDevice:  parseInt(localStorage.getItem('micDevice') || '-1'),
   vadThreshold: parseFloat(localStorage.getItem('vadThreshold') || '0.01'),
   calibrated: localStorage.getItem('micCalibrated') === 'true',
-  voice:      localStorage.getItem('voice') || 'jarvis',
+  voice:      localStorage.getItem('voice') || 'faber',
   sessionId:  localStorage.getItem('samuelSessionId') || makeSessionId(),
   mode:       'chat',
 };
@@ -71,10 +71,13 @@ async function loadSettings() {
     const s = await fetch('/api/settings').then(r => r.json());
 
     // Voz
-    if (s.voice) {
-      state.voice = s.voice;
-      localStorage.setItem('voice', s.voice);
-      document.querySelectorAll('.voice-card').forEach(c => c.classList.toggle('selected', c.dataset.voice === s.voice));
+    const activeVoice = s.voice || localStorage.getItem('voice') || 'faber';
+    state.voice = activeVoice;
+    localStorage.setItem('voice', activeVoice);
+    if (typeof updateVoiceDisplay === 'function') {
+      updateVoiceDisplay(activeVoice);
+    } else {
+      document.querySelectorAll('.voice-card').forEach(c => c.classList.toggle('selected', (c.dataset.voice || '').toLowerCase() === activeVoice.toLowerCase()));
     }
 
     // Tema
@@ -758,7 +761,7 @@ function sendMessage(text) {
   hideWelcome();
   addMessage('user', msg);
   if (text === undefined) { messageInput.value = ''; autoResize(); }
-  const voice = state.voice || 'jarvis';
+  const voice = state.voice || localStorage.getItem('voice') || 'faber';
   state.ws.send(JSON.stringify({ type: 'chat', message: msg, voice, sessionId: state.sessionId }));
   setGenerating(true);
 }
@@ -1288,27 +1291,57 @@ document.querySelectorAll('.settings-tab').forEach(btn => btn.addEventListener('
 $('aiRefreshBtn')?.addEventListener('click', loadAIDashboard);
 $('ollamaChip')?.addEventListener('click', () => openSettings('ia'));
 
-// ─── Voice Cards ─────────────────────────────────────
-function initVoiceCards() {
+// ─── Voice Cards & Selection ──────────────────────────
+const VOICE_INFO = {
+  faber:    { name: 'FABER',    engine: 'Piper (local)' },
+  cadu:     { name: 'CADU',     engine: 'Piper (local)' },
+  jeff:     { name: 'JEFF',     engine: 'Piper (local)' },
+  edresson: { name: 'EDRESSON', engine: 'Piper (local)' },
+  jarvis:   { name: 'JARVIS',   engine: 'edge-tts (online)' },
+  samuel:   { name: 'SAMUEL',   engine: 'XTTS / Clone' },
+};
+
+function updateVoiceDisplay(voiceId) {
+  const v = (voiceId || 'faber').toLowerCase();
+  const info = VOICE_INFO[v] || { name: v.toUpperCase(), engine: 'Piper (local)' };
+  const nameEl = $('vabName');
+  const engEl  = $('vabEngine');
+  if (nameEl) nameEl.textContent = info.name;
+  if (engEl)  engEl.textContent  = info.engine;
+
   const cards = document.querySelectorAll('.voice-card');
+  cards.forEach(c => {
+    c.classList.toggle('selected', (c.dataset.voice || '').toLowerCase() === v);
+  });
 
-  function selectCard(voiceId) {
-    cards.forEach(c => c.classList.toggle('selected', c.dataset.voice === voiceId));
-    state.voice = voiceId;
-    saveSetting('voice', voiceId);
-    // Mostra clone section apenas no Samuel
-    const cloneSection = $('cloneSection');
-    if (cloneSection) cloneSection.parentElement.classList.contains('selected');
+  const cloneSection = $('cloneSection');
+  if (cloneSection) {
+    cloneSection.style.display = v === 'samuel' ? 'block' : 'none';
   }
+}
 
-  // Seleciona a voz salva
-  selectCard(state.voice || 'jarvis');
+function applyVoice(voiceId, notify = false) {
+  const v = (voiceId || 'faber').toLowerCase();
+  state.voice = v;
+  localStorage.setItem('voice', v);
+  saveSetting('voice', v);
+  updateVoiceDisplay(v);
+  if (notify) {
+    const info = VOICE_INFO[v] || { name: v.toUpperCase(), engine: 'Piper (local)' };
+    addNotice(`🎙️ Voz selecionada: ${info.name} (${info.engine})`);
+  }
+}
+
+function initVoiceCards() {
+  const currentVoice = state.voice || localStorage.getItem('voice') || 'faber';
+  updateVoiceDisplay(currentVoice);
 
   // Click em card → seleciona voz
+  const cards = document.querySelectorAll('.voice-card');
   cards.forEach(card => {
     card.addEventListener('click', e => {
       if (e.target.closest('.voice-test-btn') || e.target.closest('.clone-upload-btn') || e.target.closest('input')) return;
-      selectCard(card.dataset.voice);
+      applyVoice(card.dataset.voice, true);
     });
   });
 

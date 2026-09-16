@@ -502,7 +502,7 @@ export const sessions = {
 // ─── USER SETTINGS ───────────────────────────────────────────────────────────
 
 const SETTINGS_DEFAULTS = {
-  voice:      'jarvis',
+  voice:      'faber',
   theme:      'cyberpunk',
   ttsEnabled: 'true',
   micDevice:  '-1',
