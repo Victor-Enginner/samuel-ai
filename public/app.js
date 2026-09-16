@@ -421,12 +421,7 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
       if (window.VoiceMode?.isOpen()) {
         window.VoiceMode.setState('idle');
         window.VoiceMode.setTranscript('Toque no microfone para falar');
-        // Auto reabre o microfone em modo diálogo após o Samuel falar
-        setTimeout(() => {
-          if (window.VoiceMode?.isOpen() && !window._vmRec && !_currentAudio) {
-            window._voiceModeStartMic?.();
-          }
-        }, 600);
+        window.VoiceMode.setHint('Clique no microfone ou tecle Enter quando quiser falar novamente');
       }
     };
     _currentAudio = audio;
@@ -520,13 +515,11 @@ function beginRecognition() {
     const text = messageInput.value.trim();
     stopRecording();
     if (text) {
+      messageInput.focus();
       window.cellsBg?.setState('idle');
-      addNotice(`🎙️ Enviando: "${text}"`);
-      sendMessage(text);
-      messageInput.value = '';
-      autoResize();
+      addNotice('🎙️ Fala capturada! Revise e tecle <b>Enter</b> para enviar ao Samuel.');
     } else {
-      addNotice('Nada detectado — tente falar mais alto ou calibre o microfone.');
+      addNotice('Nada detectado — tente falar mais perto do microfone.');
     }
   };
 
@@ -1469,12 +1462,62 @@ messageInput.addEventListener('input', autoResize);
 
 
 // ─── VoiceMode mic ────────────────────────────────────
+// ─── VoiceMode mic & Dialog Controller ────────────────
+let _vmSilenceTimer = null;
+window._voiceModePendingText = '';
+
+window._voiceModeConfirm = function() {
+  const txt = (window._voiceModePendingText || '').trim();
+  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
+  if (window._vmRec) {
+    try { window._vmRec.stop(); } catch { /* ok */ }
+    window._vmRec = null;
+  }
+  const btn = document.getElementById('vmMicBtn');
+  btn?.classList.remove('listening');
+  window.VoiceMode?.showConfirm(false);
+  window.VoiceMode?.setHint('');
+
+  if (txt && txt.length > 1 && !txt.startsWith('Ouvindo') && !txt.startsWith('Toque')) {
+    window.SFX?.confirm();
+    window.VoiceMode?.setState('thinking');
+    window.VoiceMode?.setTranscript(`"${txt}"`);
+    sendMessage(txt);
+    window._voiceModePendingText = '';
+  } else {
+    window.VoiceMode?.setState('idle');
+    window.VoiceMode?.setTranscript('Toque no microfone para falar');
+    window.VoiceMode?.setHint('Fale sua pergunta ou comando para o Samuel');
+  }
+};
+
+window._voiceModePauseMic = function() {
+  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
+  if (window._vmRec) {
+    try { window._vmRec.stop(); } catch { /* ok */ }
+    window._vmRec = null;
+  }
+  const btn = document.getElementById('vmMicBtn');
+  btn?.classList.remove('listening');
+  window.VoiceMode?.setState('idle');
+  const txt = (window._voiceModePendingText || '').trim();
+  if (txt) {
+    window.VoiceMode?.setHint('⏸️ Fala pausada. Tecle Enter ou clique em ✓ para enviar ao Samuel.');
+    window.VoiceMode?.showConfirm(true);
+  } else {
+    window.VoiceMode?.setTranscript('Toque no microfone para falar');
+    window.VoiceMode?.setHint('');
+    window.VoiceMode?.showConfirm(false);
+  }
+};
+
 window._voiceModeStartMic = async function() {
   window.VoiceMode?.unlockAudio?.();
-  // Se já está gravando, para e envia o que foi falado
+  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
+
+  // Se já está gravando, aciona a pausa para revisão
   if (window._vmRec) {
-    window.SFX?.micOff();
-    try { window._vmRec.stop(); } catch { /* ok */ }
+    window._voiceModePauseMic();
     return;
   }
   if (_whisperActive) { window.SFX?.micOff(); cancelWhisper(); return; }
@@ -1514,49 +1557,45 @@ window._voiceModeStartMic = async function() {
   rec.interimResults = true;
   rec.continuous = true;
 
-  let recognizedText = '';
-  let vmSilenceTimer = null;
   window._vmRec = rec;
   btn?.classList.add('listening');
   window.SFX?.micOn();
   window.VoiceMode?.setState('listening');
   window.VoiceMode?.setTranscript('Ouvindo... Pode falar');
+  window.VoiceMode?.setHint('Fale à vontade. Clique no Mic para pausar ou em ✓ / Enter para enviar.');
+  window.VoiceMode?.showConfirm(Boolean(window._voiceModePendingText));
 
   rec.onresult = e => {
     let full = '';
     for (const r of e.results) full += r[0].transcript;
     const txt = full.trim();
     if (txt) {
-      recognizedText = txt;
+      window._voiceModePendingText = txt;
+      // Animação com subida de palavras em tempo real
       window.VoiceMode?.setTranscript(txt, { live: true });
-      clearTimeout(vmSilenceTimer);
-      // Auto-envia após 1.3s de silêncio
-      vmSilenceTimer = setTimeout(() => {
-        try { rec.stop(); } catch {}
-      }, 1300);
+      window.VoiceMode?.showConfirm(true);
+      window.VoiceMode?.setHint('Pressione Enter ou clique em ✓ para enviar | Toque no Mic para pausar');
+
+      if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
+      // Pausa ampla e confortável (3.8s de silêncio contínuo) antes do auto-envio
+      _vmSilenceTimer = setTimeout(() => {
+        if (window._vmRec && window.VoiceMode?.isOpen()) {
+          window._voiceModeConfirm();
+        }
+      }, 3800);
     }
   };
 
   rec.onend = () => {
-    clearTimeout(vmSilenceTimer);
+    if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
     window._vmRec = null;
     stopOrbMic();
     btn?.classList.remove('listening');
-    const txt = recognizedText.trim();
-    if (txt && txt.length > 1 && !txt.startsWith('Ouvindo')) {
-      // Fala capturada com sucesso: envia automaticamente para o Samuel!
-      window.SFX?.confirm();
-      window.VoiceMode?.setState('thinking');
-      window.VoiceMode?.setTranscript(`"${txt}"`);
-      sendMessage(txt);
-    } else {
-      window.VoiceMode?.setState('idle');
-      window.VoiceMode?.setTranscript('Toque no microfone para falar');
-    }
   };
 
   rec.onerror = (ev) => {
     console.warn('[VoiceMode] erro:', ev.error);
+    if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
     window._vmRec = null;
     stopOrbMic();
     btn?.classList.remove('listening');
@@ -1566,15 +1605,13 @@ window._voiceModeStartMic = async function() {
     } else if (ev.error === 'network') {
       window.VoiceMode?.setTranscript('Erro de rede na voz do Chrome. Acesse via http://localhost:5070 para usar voz sem erro de SSL.');
     } else if (ev.error === 'no-speech') {
-      window.VoiceMode?.setTranscript('Nenhuma fala detectada. Toque no mic para tentar novamente.');
+      if (!window._voiceModePendingText) {
+        window.VoiceMode?.setTranscript('Toque no microfone para falar');
+        window.VoiceMode?.setHint('');
+      }
     } else {
       window.VoiceMode?.setTranscript(`Erro: ${ev.error}. Toque para tentar.`);
     }
-    setTimeout(() => {
-      if (!window._vmRec && window.VoiceMode?.isOpen()) {
-        window.VoiceMode?.setTranscript('Toque no microfone para começar');
-      }
-    }, 4000);
   };
 
   try {
@@ -1587,12 +1624,13 @@ window._voiceModeStartMic = async function() {
   }
 };
 
-// Limpeza ao SAIR do modo voz: para o reconhecimento e descarta texto pendente
-// (evita vazar a fala do modo imersivo pro chat / mandar texto errado depois).
 window._voiceModeStopMic = function() {
+  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
   if (window._vmRec) { try { window._vmRec.stop(); } catch { /* ok */ } window._vmRec = null; }
   if (_whisperActive) { try { cancelWhisper(); } catch { /* ok */ } }
-  window._vmPendingText = null;
+  window._voiceModePendingText = '';
+  window.VoiceMode?.showConfirm?.(false);
+  window.VoiceMode?.setHint?.('');
 };
 
 // ─── Autentica, carrega configurações e inicia ────────

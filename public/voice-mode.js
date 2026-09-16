@@ -39,9 +39,11 @@
   const canvas   = document.getElementById('vmCanvas');
   const dotEl    = document.getElementById('vmDot');
   const labelEl  = document.getElementById('vmLabel');
-  const transEl  = document.getElementById('vmTranscript');
-  const exitBtn  = document.getElementById('vmExitBtn');
-  const micBtn   = document.getElementById('vmMicBtn');
+  const transEl    = document.getElementById('vmTranscript');
+  const hintEl     = document.getElementById('vmHint');
+  const exitBtn    = document.getElementById('vmExitBtn');
+  const micBtn     = document.getElementById('vmMicBtn');
+  const confirmBtn = document.getElementById('vmConfirmBtn');
 
   function initThree() {
     if (renderer) return;
@@ -317,6 +319,14 @@
   document.addEventListener('keydown', unlockAudio, { passive: true });
   document.addEventListener('touchstart', unlockAudio, { passive: true });
 
+  function setHint(text) {
+    if (hintEl) hintEl.textContent = text || '';
+  }
+
+  function showConfirm(show = true) {
+    if (confirmBtn) confirmBtn.style.display = show ? 'flex' : 'none';
+  }
+
   function open() {
     if (!overlay) return;
     unlockAudio();
@@ -326,6 +336,8 @@
     resizeCanvas();
     setState('idle');
     setTranscript('Toque no microfone para começar');
+    setHint('');
+    showConfirm(false);
   }
 
   function close() {
@@ -335,18 +347,36 @@
     disconnectAudio();
     setState('idle');
     setTranscript('');
+    setHint('');
+    showConfirm(false);
   }
 
   if (micBtn) micBtn.addEventListener('click', () => {
     unlockAudio();
-    // Se já está ouvindo, para; senão começa
-    if (micBtn._vmStop) {
-      micBtn._vmStop();
-      micBtn._vmStop = null;
+    // Se já está gravando/ouvindo, aciona pausa/stop para poder revisar o texto
+    if (window._vmRec) {
+      window._voiceModePauseMic?.();
     } else {
       window._voiceModeStartMic?.();
     }
   });
+
+  if (confirmBtn) {
+    confirmBtn.addEventListener('click', () => {
+      unlockAudio();
+      window._voiceModeConfirm?.();
+    });
+  }
+
+  // Tecla Enter no Modo Imersivo para confirmar envio
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && window.VoiceMode?.isOpen()) {
+      e.preventDefault();
+      unlockAudio();
+      window._voiceModeConfirm?.();
+    }
+  });
+
   if (exitBtn) exitBtn.addEventListener('click', close);
   document.getElementById('vmOpenBtn')?.addEventListener('click', () => {
     overlay?.classList.contains('vm-hidden') ? open() : close();
@@ -357,6 +387,8 @@
     close,
     setState,
     setTranscript,
+    setHint,
+    showConfirm,
     connectAudioElement,
     connectMicStream,
     disconnectAudio,
