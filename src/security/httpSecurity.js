@@ -48,6 +48,10 @@ export function createSecurityContext(env = process.env, ports = {}) {
   const token = configuredToken || randomBytes(32).toString('base64url');
   const tokenGenerated = !configuredToken;
 
+  // Se não houver token fixo configurado e SAMUEL_DISABLE_AUTH=true (ou SAMUEL_REQUIRE_AUTH=false),
+  // o acesso local no localhost fica livre sem exigir senha/código.
+  const disableAuth = (envBool(env.SAMUEL_DISABLE_AUTH, false) || String(env.SAMUEL_REQUIRE_AUTH || '').toLowerCase() === 'false') && tokenGenerated;
+
   const allowedOrigins = new Set([
     `http://localhost:${httpPort}`,
     `http://127.0.0.1:${httpPort}`,
@@ -75,6 +79,7 @@ export function createSecurityContext(env = process.env, ports = {}) {
   }
 
   function isAuthorized(req, options) {
+    if (disableAuth) return true;
     return safeEqual(tokenFromRequest(req, options), token);
   }
 
@@ -95,6 +100,7 @@ export function createSecurityContext(env = process.env, ports = {}) {
     allowLan,
     allowedOrigins,
     bindHost,
+    disableAuth,
     isAllowedOrigin,
     isAuthorized,
     setSessionCookie,

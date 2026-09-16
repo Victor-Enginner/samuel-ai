@@ -1010,8 +1010,12 @@ if (httpsServer) httpsServer.on('error', handleListenError('HTTPS', HTTPS_PORT))
 
 httpServer.listen(HTTP_PORT, security.bindHost, () => {
   const startHttps = () => {
-    const httpAccessUrl = `http://localhost:${HTTP_PORT}/#access_token=${security.token}`;
-    const httpsAccessUrl = `https://localhost:${HTTPS_PORT}/#access_token=${security.token}`;
+    const httpAccessUrl = security.disableAuth
+      ? `http://localhost:${HTTP_PORT}`
+      : `http://localhost:${HTTP_PORT}/#access_token=${security.token}`;
+    const httpsAccessUrl = security.disableAuth
+      ? `https://localhost:${HTTPS_PORT}`
+      : `https://localhost:${HTTPS_PORT}/#access_token=${security.token}`;
     console.log('');
     console.log(`╔═══════════════════════════════════════════╗`);
     console.log(`║         ${NAME} AI está rodando!             ║`);
@@ -1024,11 +1028,17 @@ httpServer.listen(HTTP_PORT, security.bindHost, () => {
     console.log(`║  🔧  Tools: ${String(tools.length).padEnd(3)} carregadas                ║`);
     console.log(`╚═══════════════════════════════════════════╝`);
     console.log('');
-    console.log('  Acesso protegido — abra uma destas URLs:');
-    console.log(`  ${httpAccessUrl}`);
-    if (httpsServer) console.log(`  ${httpsAccessUrl}`);
+    if (security.disableAuth) {
+      console.log('  Acesso direto ao localhost (sem senha):');
+      console.log(`  ${httpAccessUrl}`);
+      if (httpsServer) console.log(`  ${httpsAccessUrl}`);
+    } else {
+      console.log('  Acesso protegido — abra uma destas URLs:');
+      console.log(`  ${httpAccessUrl}`);
+      if (httpsServer) console.log(`  ${httpsAccessUrl}`);
+    }
     console.log(`  Rede: ${security.allowLan ? `ATIVA em ${security.bindHost}` : 'desativada (somente este computador)'}`);
-    if (security.tokenGenerated) {
+    if (!security.disableAuth && security.tokenGenerated) {
       console.log('  O código muda a cada reinício. Defina SAMUEL_LOCAL_AUTH_TOKEN para mantê-lo fixo.');
     }
     if (httpsServer) {
