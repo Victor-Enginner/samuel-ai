@@ -255,7 +255,7 @@ async function setOperationMode(mode) {
 
 // ─── WebSocket ────────────────────────────────────────
 function getWSUrl() {
-  const proto = IS_HTTPS ? 'wss' : 'ws';
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${location.host}?sessionId=${encodeURIComponent(state.sessionId)}`;
 }
 
@@ -418,7 +418,16 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
     audio.volume = 1.0;
     audio.onended = () => {
       URL.revokeObjectURL(url); _currentAudio = null;
-      if (window.VoiceMode?.isOpen()) window.VoiceMode.setState('idle');
+      if (window.VoiceMode?.isOpen()) {
+        window.VoiceMode.setState('idle');
+        window.VoiceMode.setTranscript('Toque no microfone para falar');
+        // Auto reabre o microfone em modo diálogo após o Samuel falar
+        setTimeout(() => {
+          if (window.VoiceMode?.isOpen() && !window._vmRec && !_currentAudio) {
+            window._voiceModeStartMic?.();
+          }
+        }, 600);
+      }
     };
     _currentAudio = audio;
     if (window.VoiceMode?.isOpen()) {
@@ -438,7 +447,8 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
 // ─── STT — Microfone ──────────────────────────────────
 async function toggleMic() {
   if (state.recording) { stopRecording(); return; }
-  if (!IS_HTTPS) {
+  const isSecure = window.isSecureContext || location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (!isSecure) {
     addNotice('⚠ Para voz funcionar, acesse via <strong>HTTPS</strong>: <a href="https://localhost:5443" style="color:var(--cy-yellow)">https://localhost:5443</a>');
     return;
   }
@@ -484,29 +494,39 @@ function beginRecognition() {
     voiceLabel.textContent = 'CAPTANDO FALA...';
   };
 
+  let silenceTimer = null;
   recognition.onresult = (ev) => {
     let final = '', interim = '';
     for (const r of ev.results) {
       if (r.isFinal) final += r[0].transcript;
       else interim += r[0].transcript;
     }
-    const text = final || interim;
-    messageInput.value = text;
-    autoResize();
-    if (voiceTranscript) voiceTranscript.textContent = text;
-    if (final) voiceLabel.textContent = '✓ CONFIRMADO';
+    const text = (final || interim).trim();
+    if (text) {
+      messageInput.value = text;
+      autoResize();
+      if (voiceTranscript) voiceTranscript.textContent = text;
+      if (final) voiceLabel.textContent = '✓ CONFIRMADO';
+      clearTimeout(silenceTimer);
+      // Auto-finaliza após 1.4s de silêncio
+      silenceTimer = setTimeout(() => {
+        try { recognition.stop(); } catch {}
+      }, 1400);
+    }
   };
 
   recognition.onend = () => {
+    clearTimeout(silenceTimer);
     const text = messageInput.value.trim();
     stopRecording();
     if (text) {
-      // NÃO auto-envia: você revisa e tecla ENTER (controle de volta)
-      messageInput.focus();
       window.cellsBg?.setState('idle');
-      addNotice('🎙️ Texto reconhecido — revise e tecle <b>Enter</b> para enviar.');
+      addNotice(`🎙️ Enviando: "${text}"`);
+      sendMessage(text);
+      messageInput.value = '';
+      autoResize();
     } else {
-      addNotice('Nada detectado — tente falar mais alto ou calibre o microfone (⚙ → Calibrar Mic).');
+      addNotice('Nada detectado — tente falar mais alto ou calibre o microfone.');
     }
   };
 
@@ -1495,6 +1515,7 @@ window._voiceModeStartMic = async function() {
   rec.continuous = true;
 
   let recognizedText = '';
+  let vmSilenceTimer = null;
   window._vmRec = rec;
   btn?.classList.add('listening');
   window.SFX?.micOn();
@@ -1504,13 +1525,20 @@ window._voiceModeStartMic = async function() {
   rec.onresult = e => {
     let full = '';
     for (const r of e.results) full += r[0].transcript;
-    recognizedText = full.trim();
-    if (recognizedText) {
-      window.VoiceMode?.setTranscript(recognizedText, { live: true });
+    const txt = full.trim();
+    if (txt) {
+      recognizedText = txt;
+      window.VoiceMode?.setTranscript(txt, { live: true });
+      clearTimeout(vmSilenceTimer);
+      // Auto-envia após 1.3s de silêncio
+      vmSilenceTimer = setTimeout(() => {
+        try { rec.stop(); } catch {}
+      }, 1300);
     }
   };
 
   rec.onend = () => {
+    clearTimeout(vmSilenceTimer);
     window._vmRec = null;
     stopOrbMic();
     btn?.classList.remove('listening');
@@ -1523,7 +1551,7 @@ window._voiceModeStartMic = async function() {
       sendMessage(txt);
     } else {
       window.VoiceMode?.setState('idle');
-      window.VoiceMode?.setTranscript('Toque no microfone para começar');
+      window.VoiceMode?.setTranscript('Toque no microfone para falar');
     }
   };
 

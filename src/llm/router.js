@@ -252,11 +252,11 @@ const ALL_PROVIDERS = {
   groq: {
     name:      'groq',
     tier:      'fast',
-    available: () => !!process.env.LLM_API_KEY,
+    available: () => !!(process.env.GROQ_API_KEY || process.env.LLM_API_KEY),
     call: (args) => callOpenAICompat({
       baseUrl: 'https://api.groq.com/openai/v1',
-      apiKey:  process.env.LLM_API_KEY,
-      model:   process.env.LLM_MODEL || 'llama-3.1-8b-instant',
+      apiKey:  process.env.GROQ_API_KEY || process.env.LLM_API_KEY,
+      model:   process.env.LLM_MODEL || 'qwen/qwen3.8-27b',
       ...args,
     }),
   },
@@ -264,11 +264,11 @@ const ALL_PROVIDERS = {
   groq_large: {
     name:      'groq_large',
     tier:      'capable',
-    available: () => !!process.env.LLM_API_KEY,
+    available: () => !!(process.env.GROQ_API_KEY || process.env.LLM_API_KEY),
     call: (args) => callOpenAICompat({
       baseUrl: 'https://api.groq.com/openai/v1',
-      apiKey:  process.env.LLM_API_KEY,
-      model:   process.env.LLM_LARGE_MODEL || 'llama-3.3-70b-versatile',
+      apiKey:  process.env.GROQ_API_KEY || process.env.LLM_API_KEY,
+      model:   process.env.LLM_LARGE_MODEL || 'openai/gpt-oss-120b',
       ...args,
     }),
   },
@@ -293,8 +293,36 @@ const ALL_PROVIDERS = {
     available: () => !!process.env.LLM_API_KEY,
     call: (args) => callOpenAICompat({
       baseUrl: 'https://api.groq.com/openai/v1',
-      apiKey:  process.env.LLM_API_KEY,
+      apiKey:  process.env.GROQ_API_KEY || process.env.LLM_API_KEY,
       model:   'compound-beta',
+      ...args,
+    }),
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // CEREBRAS — inferência de latência mínima (2000+ tokens/seg)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  cerebras: {
+    name:      'cerebras',
+    tier:      'fast',
+    available: () => !!process.env.CEREBRAS_API_KEY,
+    call: (args) => callOpenAICompat({
+      baseUrl: 'https://api.cerebras.ai/v1',
+      apiKey:  process.env.CEREBRAS_API_KEY,
+      model:   process.env.CEREBRAS_MODEL || 'llama3.1-8b',
+      ...args,
+    }),
+  },
+
+  cerebras_large: {
+    name:      'cerebras_large',
+    tier:      'capable',
+    available: () => !!process.env.CEREBRAS_API_KEY,
+    call: (args) => callOpenAICompat({
+      baseUrl: 'https://api.cerebras.ai/v1',
+      apiKey:  process.env.CEREBRAS_API_KEY,
+      model:   process.env.CEREBRAS_LARGE_MODEL || 'llama-3.3-70b',
       ...args,
     }),
   },
@@ -486,7 +514,8 @@ const CHAINS = {
   // ── FAST: Chat/conversa, respostas instantâneas ────────────────────────────
   // Hardware: i7-3770S → cloud primeiro (0.3s) → local 3B se cloud falhar (~3s)
   fast: [
-    'groq',              // Groq 8B — mais rápido do mercado (~150ms, cloud)
+    'cerebras',          // Cerebras 8B — latência mínima (~100ms, cloud)
+    'groq',              // Groq Qwen/Llama — ultra-rápido (~150ms, cloud)
     'mistral',           // Mistral API — fallback rápido confirmado
     'gemini',            // Gemini Flash — fallback confiável
     'or_auto_free',      // OpenRouter escolhe uma rota free saudável
@@ -502,14 +531,15 @@ const CHAINS = {
 
   // ── SIMPLE: alias de fast ─────────────────────────────────────────────────
   simple: [
-    'groq', 'mistral', 'gemini', 'or_auto_free', 'or_qwen3_30b',
+    'cerebras', 'groq', 'mistral', 'gemini', 'or_auto_free', 'or_qwen3_30b',
     'or_llama4_scout', 'or_gemma3_27b', 'or_phi4', 'huggingface', 'ollama_fast', 'ollama',
   ],
 
   // ── TOOLS: Function-calling preciso ───────────────────────────────────────
   // qwen2.5:7b é excelente em tools e já está instalado
   tools: [
-    'groq_large',         // Groq 70B — rápido E confiável em tool-calling (cloud) ⭐
+    'groq_large',         // Groq 70B/120B — rápido E confiável em tool-calling (cloud) ⭐
+    'cerebras_large',     // Cerebras 70B — ultra-rápido
     'mistral',            // Mistral API — fallback cloud rápido
     'gemini',             // Gemini 2.5 Flash — tools nativo
     'or_auto_free',       // rota free automática (pode variar por capacidade)
@@ -524,7 +554,8 @@ const CHAINS = {
   // ── COMPLEX: Tarefas longas, análise, escrita longa ───────────────────────
   // mistral:latest (já instalado, 7B) para offline; cloud para máxima qualidade
   complex: [
-    'groq_large',         // Groq 70B — rápido e confiável (cloud) ⭐
+    'groq_large',         // Groq 70B/120B — rápido e confiável (cloud) ⭐
+    'cerebras_large',     // Cerebras 70B
     'gemini',             // Gemini 2.5 Flash — 1M ctx
     'mistral',            // Mistral API
     'or_auto_free',       // rota free automática
@@ -539,7 +570,8 @@ const CHAINS = {
   // ── REASONING: Análise profunda, raciocínio encadeado ─────────────────────
   // deepseek-r1:8b local É o melhor reasoning disponível no seu hardware
   reasoning: [
-    'groq_large',         // Groq 70B — rápido e CONFIÁVEL (cloud) ⭐
+    'groq_large',         // Groq 70B/120B — rápido e CONFIÁVEL (cloud) ⭐
+    'cerebras_large',     // Cerebras 70B
     'gemini',             // Gemini 2.5 Flash
     'mistral',            // Mistral API
     'or_auto_free',       // rota free automática
@@ -980,6 +1012,7 @@ function _setCooldown(name, ms = COOLDOWN_MS_DEFAULT) {
 
 const PROVIDER_LABELS = {
   groq: 'Groq', groq_large: 'Groq', groq_vision: 'Groq', groq_compound: 'Groq',
+  cerebras: 'Cerebras', cerebras_large: 'Cerebras',
   gemini: 'Gemini', gemini_pro: 'Gemini', mistral: 'Mistral', openai: 'OpenAI',
   huggingface: 'Hugging Face', odysseus: 'Odysseus',
 };
@@ -1214,6 +1247,7 @@ const _OLLAMA_STREAM_ROLES = {
 // Todos os providers que suportam streaming
 const STREAM_PROVIDERS = new Set([
   'groq', 'groq_large', 'groq_compound',
+  'cerebras', 'cerebras_large',
   'mistral',
   'gemini', 'gemini_pro',
   'openai',
@@ -1241,9 +1275,11 @@ function _streamConfig(provider) {
     });
   }
   const CONFIG = {
-    groq:         (args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.LLM_API_KEY,         model: process.env.LLM_MODEL        || 'llama-3.1-8b-instant',        ...args }),
-    groq_large:   (args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.LLM_API_KEY,         model: process.env.LLM_LARGE_MODEL  || 'llama-3.3-70b-versatile',     ...args }),
-    groq_compound:(args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.LLM_API_KEY,         model: 'compound-beta',                                               ...args }),
+    groq:         (args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.GROQ_API_KEY || process.env.LLM_API_KEY,         model: process.env.LLM_MODEL        || 'qwen/qwen3.8-27b',        ...args }),
+    groq_large:   (args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.GROQ_API_KEY || process.env.LLM_API_KEY,         model: process.env.LLM_LARGE_MODEL  || 'openai/gpt-oss-120b',     ...args }),
+    groq_compound:(args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.GROQ_API_KEY || process.env.LLM_API_KEY,         model: 'compound-beta',                                               ...args }),
+    cerebras:     (args) => streamOpenAICompat({ baseUrl: 'https://api.cerebras.ai/v1',               apiKey: process.env.CEREBRAS_API_KEY,    model: process.env.CEREBRAS_MODEL   || 'llama3.1-8b',             ...args }),
+    cerebras_large:(args) => streamOpenAICompat({ baseUrl: 'https://api.cerebras.ai/v1',              apiKey: process.env.CEREBRAS_API_KEY,    model: process.env.CEREBRAS_LARGE_MODEL || 'llama-3.3-70b',   ...args }),
     mistral:      (args) => streamOpenAICompat({ baseUrl: 'https://api.mistral.ai/v1',                 apiKey: process.env.MISTRAL_API_KEY,     model: process.env.MISTRAL_MODEL    || 'mistral-small-latest',         ...args }),
     gemini:       (args) => streamOpenAICompat({ baseUrl: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || 'gemini-2.5-flash', ...args }),
     gemini_pro:   (args) => streamOpenAICompat({ baseUrl: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_PRO_MODEL || 'gemini-2.5-pro', ...args }),
