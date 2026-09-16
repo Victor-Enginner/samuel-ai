@@ -164,8 +164,8 @@ export default {
     properties: {
       action: {
         type: 'string',
-        description: 'Ação da auditoria: "scan_secrets" (buscar credenciais/chaves expostas), "sast_audit" (verificar vulnerabilidades de código), "env_check" (auditar .env vs .env.example) ou "full_audit" (executar todas).',
-        enum: ['scan_secrets', 'sast_audit', 'env_check', 'full_audit']
+        description: 'Ação da auditoria: "scan_secrets" (buscar credenciais/chaves expostas), "sast_audit" (verificar vulnerabilidades de código), "env_check" (auditar .env vs .env.example), "mitre_simulacao" (simulação Red Team vs Blue Team - Chimera NDSS 2026) ou "full_audit" (executar todas).',
+        enum: ['scan_secrets', 'sast_audit', 'env_check', 'full_audit', 'mitre_simulacao']
       },
       targetDir: {
         type: 'string',
@@ -176,6 +176,10 @@ export default {
   },
 
   async execute({ action = 'full_audit', targetDir }) {
+    if (action === 'mitre_simulacao') {
+      const chimera = await import('./chimera_engine.js');
+      return await chimera.default.execute({ action: 'simulacao_mitre' });
+    }
     return await runSecurityAudit({ action, targetDir });
   }
 };

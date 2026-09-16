@@ -237,7 +237,9 @@ function _buildResponse(results, voice) {
 
 async function _runActions(actions, ctx) {
   console.log(`  [skillFastPath] ⚡ ${actions.length} ação(ões) direta(s) sem LLM: ${actions.map(a => a.label).join(', ')}`);
-  ctx.onUpdate({ message: actions.length > 1 ? `Executando ${actions.length} ações…` : `${actions[0].label}…` });
+  if (typeof ctx.onUpdate === 'function') {
+    ctx.onUpdate({ message: actions.length > 1 ? `Executando ${actions.length} ações…` : `${actions[0].label}…` });
+  }
 
   const results = await Promise.all(actions.map(async (a) => {
     try {
@@ -565,6 +567,21 @@ function _matchSelfHealingCommand(normMsg) {
   return null;
 }
 
+function _matchChimeraCommand(normMsg) {
+  if (_isQuestion(normMsg)) return null;
+  if (/\b(mitre|red\s*team|blue\s*team|simular\s+ataque|simula[cç][aã]o\s+de\s+ataque|amea[cç]a\s+interna|insider\s+threat|ataque\s+mitre)\b/.test(normMsg)) {
+    return { action: 'simulacao_mitre' };
+  }
+  if (/\b(briefing\s+matinal|briefing\s+do\s+dia|pauta\s+do\s+dia|agenda\s+de\s+hoje|planejamento\s+diario|planejamento\s+di[aá]rio)\b/.test(normMsg)) {
+    return { action: 'briefing_matinal' };
+  }
+  if (/\b(reuni[aã]o\s+dos\s+agentes|mesa\s+redonda|reuni[aã]o\s+estrat[eé]gica|debate\s+dos\s+agentes|planejar\s+com\s+agentes|sociedade\s+de\s+agentes|chimera\s+planner)\b/.test(normMsg)) {
+    let pauta = normMsg.replace(/^(reuni[aã]o\s+dos\s+agentes|mesa\s+redonda|reuni[aã]o\s+estrat[eé]gica|debate\s+dos\s+agentes|planejar\s+com\s+agentes)\s*(?:sobre|para|de)?\s*/i, '').trim();
+    return { action: 'reuniao_estrategica', pauta };
+  }
+  return null;
+}
+
 export async function skillFastPath(ctx) {
   const sid     = ctx.sessionId || 'default';
   // Versão autocontida do queryRewrite — "fecha ele" já chega como "fecha o spotify"
@@ -623,6 +640,17 @@ export async function skillFastPath(ctx) {
       tool: 'auto_diagnostico_healing',
       args: { action: healCmd.action },
       label: `Auto-cura e Diagnóstico (${healCmd.action})`
+    }], ctx);
+  }
+
+  // 0.13. Chimera Multi-Agent Society & MITRE ATT&CK Simulation (Estágio 17)
+  const chimeraCmd = _matchChimeraCommand(normMsg);
+  if (chimeraCmd) {
+    console.log(`  [skillFastPath] ⚡ Chimera Engine: action=${chimeraCmd.action}`);
+    return await _runActions([{
+      tool: 'chimera_engine',
+      args: { action: chimeraCmd.action, pauta: chimeraCmd.pauta },
+      label: `Chimera (${chimeraCmd.action})`
     }], ctx);
   }
 
