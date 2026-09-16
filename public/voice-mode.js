@@ -297,10 +297,29 @@
     } catch(e) { console.warn('[VoiceMode] mic analyser:', e); }
   }
 
-  function disconnectAudio() { targetVolume = 0; }
+  function unlockAudio() {
+    if (!audioCtx) {
+      try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.7;
+        analyserBuf = new Uint8Array(analyser.frequencyBinCount);
+        analyser.connect(audioCtx.destination);
+      } catch { /* ok */ }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
+  document.addEventListener('click', unlockAudio, { passive: true });
+  document.addEventListener('keydown', unlockAudio, { passive: true });
+  document.addEventListener('touchstart', unlockAudio, { passive: true });
 
   function open() {
     if (!overlay) return;
+    unlockAudio();
     initThree();
     loadGLB();
     overlay.classList.remove('vm-hidden');
@@ -319,6 +338,7 @@
   }
 
   if (micBtn) micBtn.addEventListener('click', () => {
+    unlockAudio();
     // Se já está ouvindo, para; senão começa
     if (micBtn._vmStop) {
       micBtn._vmStop();
@@ -332,6 +352,16 @@
     overlay?.classList.contains('vm-hidden') ? open() : close();
   });
 
-  window.VoiceMode = { open, close, setState, setTranscript, connectAudioElement, connectMicStream, disconnectAudio, isOpen: () => overlay && !overlay.classList.contains('vm-hidden') };
+  window.VoiceMode = {
+    open,
+    close,
+    setState,
+    setTranscript,
+    connectAudioElement,
+    connectMicStream,
+    disconnectAudio,
+    unlockAudio,
+    isOpen: () => overlay && !overlay.classList.contains('vm-hidden')
+  };
   console.log('[VoiceMode] Pronto.');
 })();

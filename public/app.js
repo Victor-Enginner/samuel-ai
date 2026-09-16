@@ -122,7 +122,8 @@ const httpsLink        = $('httpsLink');
 const statProto        = $('statProto');
 
 // ─── HTTPS check ─────────────────────────────────────
-const IS_HTTPS = location.protocol === 'https:';
+const IS_LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+const IS_HTTPS = location.protocol === 'https:' || IS_LOCAL;
 if (!IS_HTTPS) {
   statProto.textContent = 'HTTP';
   statProto.style.color = 'var(--cy-orange)';
@@ -137,7 +138,7 @@ if (!IS_HTTPS) {
     }
   }
 } else {
-  statProto.textContent = 'HTTPS';
+  statProto.textContent = location.protocol === 'https:' ? 'HTTPS' : 'LOCAL';
   statProto.style.color = 'var(--cy-green)';
 }
 
@@ -409,10 +410,12 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
   try {
     // Para áudio anterior se ainda estiver tocando
     if (_currentAudio) { _currentAudio.pause(); _currentAudio = null; }
+    window.VoiceMode?.unlockAudio?.();
     const bytes  = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
     const blob   = new Blob([bytes], { type: mime });
     const url    = URL.createObjectURL(blob);
     const audio  = new Audio(url);
+    audio.volume = 1.0;
     audio.onended = () => {
       URL.revokeObjectURL(url); _currentAudio = null;
       if (window.VoiceMode?.isOpen()) window.VoiceMode.setState('idle');
@@ -422,7 +425,13 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
       window.VoiceMode.connectAudioElement(audio);
       window.VoiceMode.setState('speaking');
     }
-    audio.play().catch(e => console.warn('[TTS] play:', e.message));
+    audio.play().catch(e => {
+      console.warn('[TTS] play:', e.message);
+      if (e.name === 'NotAllowedError') {
+        window.VoiceMode?.setTranscript('🔊 Toque na tela para ouvir a voz');
+        addNotice('🔊 Clique na página para habilitar o áudio do navegador.');
+      }
+    });
   } catch (e) { console.warn('[TTS]', e.message); }
 }
 
@@ -506,7 +515,7 @@ function beginRecognition() {
     const msgs = {
       'not-allowed': '❌ Microfone bloqueado. Clique no 🔒 no navegador e permita.',
       'no-speech':   '⚠ Nenhuma fala detectada. Calibre o microfone.',
-      'network':     IS_HTTPS ? '⚠ Erro no servidor de voz do Google. Tente novamente.' : '❌ Voz requer HTTPS. Acesse https://localhost:5443',
+      'network':     '⚠ Erro no servidor de voz. Se o Chrome estiver com aviso de SSL não confiável, acesse via http://localhost:5070 para usar o microfone sem restrições.',
       'aborted':     null,
     };
     const msg = msgs[ev.error];
@@ -1440,50 +1449,113 @@ messageInput.addEventListener('input', autoResize);
 
 
 // ─── VoiceMode mic ────────────────────────────────────
-window._voiceModeStartMic = function() {
-  // TOGGLE push-to-talk: se já está ouvindo, PARA (não corta sozinho na pausa)
-  if (window._vmRec) { window.SFX?.micOff(); try { window._vmRec.stop(); } catch { /* ok */ } return; }
+window._voiceModeStartMic = async function() {
+  window.VoiceMode?.unlockAudio?.();
+  // Se já está gravando, para e envia o que foi falado
+  if (window._vmRec) {
+    window.SFX?.micOff();
+    try { window._vmRec.stop(); } catch { /* ok */ }
+    return;
+  }
   if (_whisperActive) { window.SFX?.micOff(); cancelWhisper(); return; }
 
   interruptSamuel('voice_mode_input');
-  if (state.whisperAvailable && state.connected) {
-    window.SFX?.micOn();
-    startWhisper();
-  } else if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const rec = new SR(); rec.lang='pt-BR'; rec.interimResults=true; rec.continuous=true; // não corta — você clica pra parar
-    window._vmRec = rec;
-    const btn = document.getElementById('vmMicBtn');
-    btn?.classList.add('listening');
-    window.SFX?.micOn();
-    window.VoiceMode?.setState('listening');
-    window.VoiceMode?.setTranscript('Ouvindo... (toque no mic de novo para parar)');
-    rec.onresult = e => window.VoiceMode?.setTranscript(Array.from(e.results).map(r=>r[0].transcript).join(''), { live: true });
-    let orbMicStream = null;
-    const stopOrbMic = () => { orbMicStream?.getTracks().forEach(t => t.stop()); orbMicStream = null; };
-    rec.onend = () => {
-      window._vmRec = null;
-      stopOrbMic();
-      btn?.classList.remove('listening');
-      const txt = document.getElementById('vmTranscript')?.textContent?.trim();
-      if (txt && txt !== 'Ouvindo...' && txt !== 'Toque no microfone para começar') {
-        // NÃO auto-envia: guarda e espera você teclar ENTER (ou tocar de novo no mic)
-        window._vmPendingText = txt;
-        window.VoiceMode?.setState('idle');
-        window.VoiceMode?.setTranscript(`"${txt}" — tecle ENTER para enviar`);
-      } else {
-        window.VoiceMode?.setState('idle'); window.VoiceMode?.setTranscript('Toque no microfone para começar');
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    window.VoiceMode?.setTranscript('Reconhecimento de voz não suportado neste navegador. Use Google Chrome ou Edge.');
+    return;
+  }
+
+  const btn = document.getElementById('vmMicBtn');
+  let orbMicStream = null;
+  const stopOrbMic = () => {
+    try { orbMicStream?.getTracks().forEach(t => t.stop()); } catch {}
+    orbMicStream = null;
+  };
+
+  // Solicita permissão de microfone ao navegador
+  try {
+    if (navigator.mediaDevices?.getUserMedia) {
+      orbMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      window.VoiceMode?.connectMicStream(orbMicStream);
+    }
+  } catch (micErr) {
+    console.warn('[VoiceMode] Permissão de microfone negada ou erro:', micErr);
+    if (micErr.name === 'NotAllowedError' || micErr.name === 'PermissionDeniedError') {
+      window.VoiceMode?.setState('idle');
+      window.VoiceMode?.setTranscript('Microfone bloqueado. Clique no ícone de permissão na barra do navegador para permitir.');
+      return;
+    }
+  }
+
+  const rec = new SR();
+  rec.lang = 'pt-BR';
+  rec.interimResults = true;
+  rec.continuous = true;
+
+  let recognizedText = '';
+  window._vmRec = rec;
+  btn?.classList.add('listening');
+  window.SFX?.micOn();
+  window.VoiceMode?.setState('listening');
+  window.VoiceMode?.setTranscript('Ouvindo... Pode falar');
+
+  rec.onresult = e => {
+    let full = '';
+    for (const r of e.results) full += r[0].transcript;
+    recognizedText = full.trim();
+    if (recognizedText) {
+      window.VoiceMode?.setTranscript(recognizedText, { live: true });
+    }
+  };
+
+  rec.onend = () => {
+    window._vmRec = null;
+    stopOrbMic();
+    btn?.classList.remove('listening');
+    const txt = recognizedText.trim();
+    if (txt && txt.length > 1 && !txt.startsWith('Ouvindo')) {
+      // Fala capturada com sucesso: envia automaticamente para o Samuel!
+      window.SFX?.confirm();
+      window.VoiceMode?.setState('thinking');
+      window.VoiceMode?.setTranscript(`"${txt}"`);
+      sendMessage(txt);
+    } else {
+      window.VoiceMode?.setState('idle');
+      window.VoiceMode?.setTranscript('Toque no microfone para começar');
+    }
+  };
+
+  rec.onerror = (ev) => {
+    console.warn('[VoiceMode] erro:', ev.error);
+    window._vmRec = null;
+    stopOrbMic();
+    btn?.classList.remove('listening');
+    window.VoiceMode?.setState('idle');
+    if (ev.error === 'not-allowed') {
+      window.VoiceMode?.setTranscript('Microfone bloqueado. Permita o microfone no navegador.');
+    } else if (ev.error === 'network') {
+      window.VoiceMode?.setTranscript('Erro de rede na voz do Chrome. Acesse via http://localhost:5070 para usar voz sem erro de SSL.');
+    } else if (ev.error === 'no-speech') {
+      window.VoiceMode?.setTranscript('Nenhuma fala detectada. Toque no mic para tentar novamente.');
+    } else {
+      window.VoiceMode?.setTranscript(`Erro: ${ev.error}. Toque para tentar.`);
+    }
+    setTimeout(() => {
+      if (!window._vmRec && window.VoiceMode?.isOpen()) {
+        window.VoiceMode?.setTranscript('Toque no microfone para começar');
       }
-    };
-    rec.onerror = () => {
-      window._vmRec = null;
-      stopOrbMic();
-      btn?.classList.remove('listening');
-      window.VoiceMode?.setState('idle'); window.VoiceMode?.setTranscript('Erro no microfone');
-      setTimeout(() => window.VoiceMode?.setTranscript('Toque no microfone para começar'), 2000);
-    };
+    }, 4000);
+  };
+
+  try {
     rec.start();
-    navigator.mediaDevices?.getUserMedia({audio:true}).then(s=>{ orbMicStream = s; window.VoiceMode?.connectMicStream(s); }).catch(()=>{});
+  } catch (err) {
+    console.error('[VoiceMode] rec.start:', err);
+    window._vmRec = null;
+    stopOrbMic();
+    btn?.classList.remove('listening');
   }
 };
 
