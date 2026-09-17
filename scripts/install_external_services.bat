@@ -12,8 +12,11 @@ echo   - Open Notebook (alternativa ao NotebookLM)
 echo   - OpenSEO (plataforma SEO open-source)
 echo   - Coolify (PaaS auto-hospedado)
 echo   - Twenty CRM (CRM open-source)
-echo   - CodeRabbit CLI (revisão de código com IA)
+echo   - CodeRabbit CLI (revisao de codigo com IA)
 echo   - No-AI-Slop CLI (limpeza de texto)
+echo   - YouTube Automation Agent (automacao de canal YouTube)
+echo   - LongCat Video (geracao de videos com IA)
+echo   - CodeNotch (monitoramento de limites de IA)
 echo.
 echo ============================================================================
 echo.
@@ -33,12 +36,15 @@ echo 6.  Instalar Coolify (deploy)
 echo 7.  Instalar Twenty CRM
 echo 8.  Instalar CodeRabbit CLI
  echo 9.  Instalar No-AI-Slop CLI
-echo 10. Configurar variáveis de ambiente
+echo 10. Instalar YouTube Automation Agent
+echo 11. Instalar LongCat Video (geracao de videos)
+echo 12. Instalar CodeNotch (monitor de limites de IA - Windows)
+echo 13. Configurar variaveis de ambiente
  echo.
 echo 0.  Sair
 echo.
 
-set /p choice=Escolha uma opção (0-10):
+set /p choice=Escolha uma opção (0-13):
 
 if "%choice%"=="0" goto END
 if "%choice%"=="1" goto ALL
@@ -50,7 +56,10 @@ if "%choice%"=="6" goto COOLIFY
 if "%choice%"=="7" goto TWENTY
 if "%choice%"=="8" goto CODERABBIT
 if "%choice%"=="9" goto NO_AI_SLOP
-if "%choice%"=="10" goto CONFIG_ENV
+if "%choice%"=="10" goto YOUTUBE_AGENT
+if "%choice%"=="11" goto LONGCAT
+if "%choice%"=="12" goto CODENOTCH
+if "%choice%"=="13" goto CONFIG_ENV
 
 echo Opção inválida. Tente novamente.
 pause
@@ -65,6 +74,9 @@ call :COOLIFY
 call :TWENTY
 call :CODERABBIT
 call :NO_AI_SLOP
+call :YOUTUBE_AGENT
+call :LONGCAT
+call :CODENOTCH
 call :CONFIG_ENV
 goto MENU
 
@@ -408,6 +420,204 @@ echo Para usar: no-ai-slop "seu texto aqui"
 pause
 goto MENU
 
+:YOUTUBE_AGENT
+echo.
+echo ============================================================================
+echo  INSTALANDO YouTube Automation Agent (AgentTube/Lumen)
+ echo ============================================================================
+echo.
+
+cd /d "%~dp0"
+cd ..
+
+if not exist "external" mkdir external
+cd external
+
+if exist "youtube-automation-agent" (
+    echo YouTube Automation Agent já está instalado em ./external/youtube-automation-agent
+) else (
+    echo Clonando repositório YouTube Automation Agent...
+    git clone https://github.com/darkzOGx/youtube-automation-agent.git
+    if errorlevel 1 (
+        echo ERRO: Não foi possível clonar o repositório YouTube Automation Agent
+        pause
+        goto MENU
+    )
+    
+    cd youtube-automation-agent
+    echo Instalando dependências...
+    npm install
+    if errorlevel 1 (
+        echo ERRO: Falha ao instalar dependências
+        echo Tente manualmente: cd external/youtube-automation-agent && npm install
+        pause
+        goto MENU
+    )
+    
+    echo Criando arquivo .env básico...
+    (
+        echo # YouTube Automation Agent Configuration
+        echo # Gerado por Samuel AI
+        echo.
+        echo # Application
+        echo NODE_ENV=production
+        echo PORT=3456
+        echo CHANNEL_NAME=My YouTube Channel
+        echo TARGET_AUDIENCE=
+        echo YOUTUBE_REGION=US
+        echo DEFAULT_PRIVACY_STATUS=private
+        echo.
+        echo # AI Provider (escolha um)
+        echo # OPENAI_API_KEY=
+        echo # OPENROUTER_API_KEY=
+        echo # GEMINI_API_KEY=
+        echo.
+        echo # YouTube Data API
+        echo # Coloque as credenciais em config/credentials.json
+        echo.
+        echo # Performance
+        echo MAX_CONCURRENT_JOBS=1
+        echo GENERATION_STAGE_MAX_ATTEMPTS=2
+        echo GENERATION_RETRY_BASE_MS=1000
+    ) > .env
+    
+    echo YouTube Automation Agent instalado com sucesso!
+    echo.
+    echo PRÓXIMOS PASSOS:
+    echo 1. Configure as credenciais do YouTube Data API
+    echo    - Crie um projeto no Google Cloud Console
+    echo    - Ative a API "YouTube Data API v3"
+    echo    - Crie credenciais OAuth 2.0 (Desktop app)
+    echo    - Salve como config/credentials.json
+    echo.
+    echo 2. Configure um provedor de IA no .env
+    echo    - Escolha um: OPENAI_API_KEY, OPENROUTER_API_KEY ou GEMINI_API_KEY
+    echo.
+    echo 3. Inicie o serviço:
+    echo    cd external/youtube-automation-agent && npm start
+    echo.
+    echo 4. Acesse o dashboard: http://localhost:3456
+    echo.
+    echo 5. Execute o walkthrough: npm run walkthrough
+    echo.
+    echo Adicione ao .env do Samuel AI:
+    echo YOUTUBE_AGENT_URL=http://localhost:3456
+    echo YOUTUBE_AGENT_PATH=external/youtube-automation-agent
+    cd ..
+)
+
+pause
+goto MENU
+
+:LONGCAT
+echo.
+echo ============================================================================
+echo  INSTALANDO LongCat Video (geracao de videos com IA)
+echo ============================================================================
+echo.
+
+cd /d "%~dp0"
+cd ..
+
+if not exist "external" mkdir external
+cd external
+
+if exist "cog-longcat" (
+    echo LongCat Video (cog-longcat) ja esta instalado em ./external/cog-longcat
+) else (
+    echo Clonando repositorio cog-longcat...
+    git clone https://github.com/lucataco/cog-longcat.git
+    if errorlevel 1 (
+        echo ERRO: Nao foi possivel clonar o repositorio cog-longcat
+        pause
+        goto MENU
+    )
+    
+    cd cog-longcat
+    echo Instalando dependencias...
+    pip install -r requirements.txt
+    if errorlevel 1 (
+        echo ERRO: Falha ao instalar dependencias do cog-longcat
+        echo Tente manualmente: cd external/cog-longcat && pip install -r requirements.txt
+        pause
+        cd ..
+        goto MENU
+    )
+    
+    echo LongCat Video instalado com sucesso!
+    echo.
+    echo PROXIMOS PASSOS:
+    echo 1. Configure COG_API_KEY ou REPLICATE_API_TOKEN no .env do Samuel AI
+    echo 2. Use a tool longcat_video com action: "generate"
+    echo.
+    echo Para usar com Cog:
+    echo    - Crie conta em https://cog.ai
+    echo    - Obtenha sua API key
+    echo    - Adicione ao .env: COG_API_KEY=sua_chave
+    echo.
+    echo Para usar com Replicate:
+    echo    - Crie conta em https://replicate.com
+    echo    - Obtenha sua API token
+    echo    - Adicione ao .env: REPLICATE_API_TOKEN=sua_chave
+    cd ..
+)
+
+pause
+goto MENU
+
+:CODENOTCH
+echo.
+echo ============================================================================
+echo  INSTALANDO CodeNotch (monitor de limites de IA)
+echo ============================================================================
+echo.
+
+echo IMPORTANTE: CodeNotch e um app macOS e NAO funciona no Windows.
+echo.
+echo Para Windows, vou configurar uma alternativa em Node.js...
+
+cd /d "%~dp0"
+cd ..
+
+if not exist "scripts" mkdir scripts
+cd scripts
+
+if exist "codenotch_monitor" (
+    echo CodeNotch Windows alternative ja esta configurado em ./scripts/codenotch_monitor
+) else (
+    echo Criando script de monitoramento para Windows...
+    mkdir codenotch_monitor
+    cd codenotch_monitor
+    
+    echo Criando package.json...
+    (
+        echo {
+        echo   "name": "codenotch-windows-monitor",
+        echo   "version": "1.0.0",
+        echo   "type": "module",
+        echo   "dependencies": {
+        echo     "node-fetch": "^3.3.2"
+        echo   }
+        echo }
+    ) > package.json
+    
+    echo.
+    echo CodeNotch Windows alternative configurado!
+    echo.
+    echo PARA COMPLETAR A INSTALACAO:
+    echo 1. cd scripts/codenotch_monitor
+    echo 2. npm install
+    echo 3. Use a tool codenotch com action: "setup_windows" para configurar automaticamente
+    echo.
+    echo Para monitorar limites manualmente:
+    echo - Use a tool codenotch com action: "check_limits"
+    cd ..
+    cd ..
+)
+
+pause
+goto MENU
+
 :CONFIG_ENV
 echo.
 echo ============================================================================
@@ -431,6 +641,9 @@ for %%v in (
     TWENTY_URL TWENTY_API_KEY
     CODE_RABBIT_API_KEY
     NO_AI_SLOP_API_URL
+    YOUTUBE_AGENT_URL YOUTUBE_AGENT_API_KEY YOUTUBE_AGENT_PORT YOUTUBE_AGENT_PATH
+    COG_API_KEY REPLICATE_API_TOKEN LONGCAT_MODEL LONGCAT_PROVIDER
+    CODENOTCH_ENABLED CURSOR_API_KEY
 ) do (
     echo Verificando %%v...
     findstr /c:"^%%v=" .env >nul
