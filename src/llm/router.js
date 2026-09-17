@@ -34,6 +34,12 @@ import {
   runProviderChain,
 } from './resilience.js';
 import { createUsageLedger, estimateTokens, normalizeTokenUsage } from './telemetry.js';
+import { 
+  freellmapiProvider,
+  freellmapiFastProvider,
+  freellmapiComplexProvider,
+  freellmapiToolsProvider 
+} from '../services/external/freellmapi.js';
 
 const _usageLedger = createUsageLedger();
 
@@ -93,7 +99,28 @@ async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], 
 // o prompt do Samuel (25 ferramentas + persona + histórico facilmente passam disso),
 // o que causava TRUNCAMENTO e saída degenerada ("@@@@", idioma errado).
 // Também aplica repeat_penalty e piso de temperatura para evitar colapso em loop.
-async function callOllamaNative({ model, messages, tools = [], maxTokens = 4096, temperature = 0.7, timeoutMs = 120000, numCtx = 8192, signal }) {
+// ─── num_ctx adaptativo (Salto de latência local) ────────────────────────────
+// O custo de prompt eval no CPU escala com num_ctx: contexto pequeno pagando
+// KV-cache de 8192 é tempo jogado fora. Estimamos o tamanho real do prompt e
+// escolhemos o menor bucket que cabe prompt + resposta + margem. Estimativa
+// conservadora (chars/2.5 + overhead por tool) — NUNCA menor do que o necessário,
+// pois truncamento causava saída degenerada ("@@@@").
+export function _adaptiveNumCtx(messages = [], tools = [], maxTokens = 4096) {
+  let chars = 0;
+  for (const m of messages) {
+    chars += typeof m.content === 'string' ? m.content.length : 400;
+    if (m.tool_calls) chars += JSON.stringify(m.tool_calls).length;
+  }
+  const estTokens = Math.ceil(chars / 2.5) + tools.length * 60;
+  const needed    = estTokens + Math.ceil(maxTokens * 1.1) + 512;
+  for (const bucket of [2048, 4096, 8192, 16384]) {
+    if (bucket >= needed) return bucket;
+  }
+  return 16384;
+}
+
+async function callOllamaNative({ model, messages, tools = [], maxTokens = 4096, temperature = 0.7, timeoutMs = 120000, numCtx = null, signal }) {
+  if (numCtx == null) numCtx = _adaptiveNumCtx(messages, tools, maxTokens);
   const base = _ollamaNativeBase();
   const body = {
     model,
@@ -356,6 +383,22 @@ const ALL_PROVIDERS = {
   },
 
   // ══════════════════════════════════════════════════════════════════════════
+  // FREELLMAPI — Proxy auto-hospedado com 34+ provedores gratuitos
+  // ══════════════════════════════════════════════════════════════════════════
+
+  // FreeLLMAPI genérico (auto-roteamento entre 635+ endpoints)
+  freellmapi: freellmapiProvider,
+
+  // FreeLLMAPI para tarefas rápidas
+  freellmapi_fast: freellmapiFastProvider,
+
+  // FreeLLMAPI para tarefas complexas
+  freellmapi_complex: freellmapiComplexProvider,
+
+  // FreeLLMAPI especializado em function-calling
+  freellmapi_tools: freellmapiToolsProvider,
+
+  // ══════════════════════════════════════════════════════════════════════════
   // OUTROS PROVIDERS
   // ══════════════════════════════════════════════════════════════════════════
 
@@ -412,6 +455,20 @@ const ALL_PROVIDERS = {
   // Providers especializados: cada um usa o melhor modelo disponível para sua tarefa
   // A disponibilidade é dinâmica: checkOllamaHealth() descobre quais modelos existem
   // ══════════════════════════════════════════════════════════════════════════
+
+  // ollama_nano — modelo ultraleve (1.5B) para classificação/rewrite/sumarização
+  // Salto 3 (Auditoria 2026-09-16): corta 30-50% das chamadas que hoje vão ao 7B.
+  // Instalar: ollama pull qwen2.5:1.5b
+  ollama_nano: {
+    name:      'ollama_nano',
+    tier:      'fast',
+    available: () => _ollamaHealthy && _ollamaInstalledModels.has(_pickOllamaModel('nano')),
+    call: (args) => callOllamaNative({
+      timeoutMs: 60000, // nano é leve; cold-start do i7 absorvido com folga
+      model:   _pickOllamaModel('nano', true),
+      ...args,
+    }),
+  },
 
   // ollama_fast — modelo leve 3B para respostas rápidas (<3s no i7-3770S)
   // Instalar: ollama pull llama3.2:3b
@@ -518,6 +575,7 @@ const CHAINS = {
     'groq',              // Groq Qwen/Llama — ultra-rápido (~150ms, cloud)
     'mistral',           // Mistral API — fallback rápido confirmado
     'gemini',            // Gemini Flash — fallback confiável
+    'freellmapi_fast',   // FreeLLMAPI rápido (Qwen3 30B free)
     'or_auto_free',      // OpenRouter escolhe uma rota free saudável
     'or_qwen3_30b',      // Qwen3 30B free
     'or_llama4_scout',   // Llama 4 Scout free
@@ -535,6 +593,16 @@ const CHAINS = {
     'or_llama4_scout', 'or_gemma3_27b', 'or_phi4', 'huggingface', 'ollama_fast', 'ollama',
   ],
 
+  // ── NANO: tarefas utilitárias locais (Salto 3, Auditoria 2026-09-16) ───────
+  // Query rewrite, sumarização rolante, classificação de plano, formatação de
+  // tool results. 1.5B local (qwen2.5:1.5b) → nunca vai à nuvem salvo se não houver.
+  // Economiza as chamadas utilitárias que hoje acordam o 7B local ou a nuvem.
+  nano: [
+    'ollama_nano',       // qwen2.5:1.5b — <1s por tarefa utilitária no i7
+    'ollama_fast',       // 3B local — fallback se nano não instalado
+    'cerebras', 'groq',  // só se NENHUM modelo local leve existir
+  ],
+
   // ── TOOLS: Function-calling preciso ───────────────────────────────────────
   // qwen2.5:7b é excelente em tools e já está instalado
   tools: [
@@ -542,6 +610,7 @@ const CHAINS = {
     'cerebras_large',     // Cerebras 70B — ultra-rápido
     'mistral',            // Mistral API — fallback cloud rápido
     'gemini',             // Gemini 2.5 Flash — tools nativo
+    'freellmapi_tools',  // FreeLLMAPI especializado em tools (Mistral Small free)
     'or_auto_free',       // rota free automática (pode variar por capacidade)
     'or_mistral_small',   // Mistral Small 3.1 — melhor tool-calling free (backup)
     'or_deepseek_v3',     // DeepSeek V3 free
@@ -558,6 +627,7 @@ const CHAINS = {
     'cerebras_large',     // Cerebras 70B
     'gemini',             // Gemini 2.5 Flash — 1M ctx
     'mistral',            // Mistral API
+    'freellmapi_complex', // FreeLLMAPI complexo (DeepSeek V3 free)
     'or_auto_free',       // rota free automática
     'or_deepseek_v3',     // DeepSeek V3 free (backup)
     'or_qwen3_235b',      // Qwen3 235B free
@@ -574,6 +644,7 @@ const CHAINS = {
     'cerebras_large',     // Cerebras 70B
     'gemini',             // Gemini 2.5 Flash
     'mistral',            // Mistral API
+    'freellmapi',         // FreeLLMAPI genérico (auto-roteamento entre 635+ endpoints)
     'or_auto_free',       // rota free automática
     'or_deepseek_r1',     // DeepSeek R1 free (backup)
     'or_qwen3_235b',      // Qwen3 235B free
@@ -622,7 +693,7 @@ const CHAINS = {
 // vão para a NUVEM primeiro, que é muito mais rápida em hardware modesto.
 const LOCAL_FIRST_PROFILES = new Set(['reasoning', 'complex', 'code', 'offline']);
 
-function getChainForProfile(profile, { forceLocal = false } = {}) {
+export function getChainForProfile(profile, { forceLocal = false } = {}) {
   const order = CHAINS[profile] ?? CHAINS.simple;
   const mode = routingMode(process.env, forceLocal);
   const localFirst = mode === 'local' || (mode === 'hybrid' && LOCAL_FIRST_PROFILES.has(profile));
@@ -673,6 +744,67 @@ function getFallbackChain({ forceLocal = false } = {}) {
   return available;
 }
 
+/** NINE_ROUTE fixo — 9 estagios defensivos, barato→gratuito→local. */
+export function getNineRoute() {
+  const names = [
+    'cerebras', 'groq', 'mistral', 'gemini',
+    'or_qwen3_30b', 'or_auto_free', 'huggingface',
+    'odysseus', 'ollama',
+  ];
+  return names.map(n => ALL_PROVIDERS[n]).filter(Boolean).filter(p => p.available());
+}
+
+/** OMNI_ROUTE — meta-roteador: escolhe cadeia por restricao. */
+export function getOmniRoute({ needTools = false, needReasoning = false, needVision = false, forceLocal = false, maxLatencyMs } = {}) {
+  const mode = routingMode(process.env, forceLocal);
+  if (mode === 'local' || forceLocal || process.env.FORCE_OFFLINE === 'true') {
+    return ['odysseus', 'ollama_tools', 'ollama_fast', 'ollama', 'ollama_large']
+      .map(n => ALL_PROVIDERS[n]).filter(Boolean).filter(p => p.available());
+  }
+  let profile = 'complex';
+  if (needVision) profile = 'vision';
+  else if (needTools) profile = 'tools';
+  else if (needReasoning) profile = 'reasoning';
+  let chain = getChainForProfile(profile, { forceLocal });
+  if (Number.isFinite(Number(maxLatencyMs))) {
+    const cap = Number(maxLatencyMs);
+    const fastOnly = chain.filter(p => ['fast', 'balanced', 'auto'].includes(p.tier) || isLocalProvider(p));
+    if (fastOnly.length >= 2 && cap <= 15000) chain = fastOnly;
+  }
+  return chain;
+}
+
+/** Consenso multi-modelo: 2-3 cadeias votam, maioria vence. */
+export async function consensusCall({ chains, callArgs, votesNeeded = 2, normalize, _execute } = {}) {
+  const list = Array.isArray(chains) && chains.length ? chains : [['fast'], ['tools'], ['complex']];
+  const norm = typeof normalize === 'function' ? normalize : (s => String(s || '').trim().toLowerCase());
+  const run = typeof _execute === 'function' ? _execute : _executeWithChain;
+  const results = [];
+  for (const spec of list.slice(0, 3)) {
+    const names = Array.isArray(spec) ? spec : [spec];
+    let chain = [];
+    for (const n of names) {
+      if (CHAINS[n]) chain = chain.concat(getChainForProfile(n, {}));
+      else if (ALL_PROVIDERS[n] && ALL_PROVIDERS[n].available()) chain.push(ALL_PROVIDERS[n]);
+    }
+    if (!chain.length) continue;
+    try {
+      const r = await run(chain, 'consensus', callArgs);
+      results.push(r);
+    } catch { /* cadeia falhou, proxima */ }
+  }
+  if (!results.length) throw new Error('Consenso falhou: nenhuma cadeia respondeu.');
+  const tally = new Map();
+  for (const r of results) {
+    const k = norm(r.content);
+    tally.set(k, (tally.get(k) || 0) + 1);
+  }
+  let best = null; let bestVotes = 0;
+  for (const [k, v] of tally) if (v > bestVotes) { bestVotes = v; best = k; }
+  const winner = results.find(r => norm(r.content) === best);
+  return { ...winner, consensus: { votes: bestVotes, total: results.length, agreed: bestVotes >= votesNeeded } };
+}
+
 // ─── Seleção do perfil ────────────────────────────────────────────────────────
 //
 // Kerneo Cap. 2 — "Roteamento Semântico":
@@ -705,6 +837,12 @@ function getOllamaModelPriority(role) {
     fast: [
       'llama3.2:3b', 'llama3.2:3b-instruct', 'phi3:3.8b', 'phi3:3.8b-instruct',
       'smollm2:1.7b', 'smollm2:1.7b-instruct', 'qwen2.5:3b',
+    ],
+    // Nano: ultraleves 1-2B para tarefas utilitárias (Salto 3)
+    nano: [
+      process.env.OLLAMA_NANO_MODEL,
+      'qwen2.5:1.5b', 'qwen2.5:1.5b-instruct', 'qwen2.5:0.5b',
+      'llama3.2:1b', 'smollm2:1.7b', 'qwen2.5:3b',
     ],
     // Geral: 7-8B balanceados — ótimos PT-BR
     general: [
@@ -1189,7 +1327,8 @@ async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens
 // Crucial para a velocidade percebida: o servidor dispara TTS por frase enquanto o
 // modelo gera, então o Samuel começa a FALAR em ~5-10s em vez de esperar a geração
 // inteira (~80s) no CPU. Usa num_ctx alto (evita o truncamento que causava "@@@@").
-async function* streamOllamaNative({ model, messages, maxTokens = 4096, temperature = 0.7, numCtx = 8192, timeoutMs = 120000, signal }) {
+async function* streamOllamaNative({ model, messages, maxTokens = 4096, temperature = 0.7, numCtx = null, timeoutMs = 120000, signal }) {
+  if (numCtx == null) numCtx = _adaptiveNumCtx(messages, [], maxTokens);
   const base = _ollamaNativeBase();
   const response = await fetch(`${base}/api/chat`, {
     method:  'POST',
