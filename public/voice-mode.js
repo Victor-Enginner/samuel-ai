@@ -4,8 +4,11 @@
  *
  * Estados: idle → listening → thinking → speaking → idle
  * Audio: Web Audio API AnalyserNode para volume real
+ *
+ * FIX v2: close() agora executa disconnectAudio() (antes não existia → ReferenceError
+ * quebrava o botão X e o ESC). Cleanup completo: mic stream, mixer/AnimationMixer,
+ * audioCtx fechado, geometrias Three.js dispostas, buffer do analyser reutilizado.
  */
-
 (function () {
   'use strict';
 
@@ -23,6 +26,7 @@
   let ringMesh = null;
   let orbMesh  = null;
   let mixer    = null;
+  let aura     = null;
 
   let currentState = 'idle';
   let targetCfg    = { ...STATES.idle };
@@ -30,10 +34,14 @@
   let volume       = 0;
   let targetVolume = 0;
 
-  let audioCtx    = null;
-  let analyser    = null;   // usado pelo TTS (conectado ao destination)
-  let micAnalyser = null;   // usado pelo microfone (NÃO conectado ao destination)
-  let analyserBuf = null;
+  let audioCtx     = null;
+  let analyser     = null;   // usado pelo TTS (conectado ao destination)
+  let micAnalyser  = null;   // usado pelo microfone (NÃO conectado ao destination)
+  let micSource    = null;   // MediaStreamSource atual (para desconectar no cleanup)
+  let micGain      = null;   // GainNode — sensibilidade ajustável do microfone
+  let analyserBuf  = null;   // buffer único reutilizado (evita alloc por frame)
+  let micBuf       = null;
+  let micStreamRef = null;   // stream mantido aberto p/ transcrição contínua
 
   const overlay  = document.getElementById('vmOverlay');
   const canvas   = document.getElementById('vmCanvas');
@@ -44,6 +52,9 @@
   const exitBtn    = document.getElementById('vmExitBtn');
   const micBtn     = document.getElementById('vmMicBtn');
   const confirmBtn = document.getElementById('vmConfirmBtn');
+  // Elementos da sessão de voz duplex (VOZ CONTÍNUA)
+  const bargeEl    = document.getElementById('vmBargeIndicator');
+  const duplexBadge = document.getElementById('vmDuplexBadge');
 
   function initThree() {
     if (renderer) return;
@@ -68,13 +79,16 @@
     scene.add(key, fill, top);
     renderer._lights = { key, fill, top };
 
-    scene.add(buildAura());
+    aura = buildAura();
+    scene.add(aura);
 
     clock = new THREE.Clock();
     resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
     animate();
   }
+
+  const _onResize = () => resizeCanvas();
+  window.addEventListener('resize', _onResize);
 
   function resizeCanvas() {
     if (!overlay || !renderer) return;
@@ -168,9 +182,15 @@
     // Durante escuta usa micAnalyser (sem loopback); nos outros estados usa analyser do TTS
     const activeAnalyser = (currentState === 'listening' && micAnalyser) ? micAnalyser : analyser;
     if (activeAnalyser) {
-      const buf = activeAnalyser === analyser ? analyserBuf : new Uint8Array(activeAnalyser.frequencyBinCount);
-      activeAnalyser.getByteFrequencyData(buf);
-      targetVolume = buf.reduce((a,b)=>a+b,0) / buf.length / 255;
+      if (activeAnalyser === micAnalyser) {
+        if (!micBuf) micBuf = new Uint8Array(micAnalyser.frequencyBinCount);
+        micAnalyser.getByteFrequencyData(micBuf);
+        targetVolume = micBuf.reduce((a,b)=>a+b,0) / micBuf.length / 255;
+      } else {
+        if (!analyserBuf) analyserBuf = new Uint8Array(analyser.frequencyBinCount);
+        analyser.getByteFrequencyData(analyserBuf);
+        targetVolume = analyserBuf.reduce((a,b)=>a+b,0) / analyserBuf.length / 255;
+      }
     }
     volume += (targetVolume - volume) * 0.15;
 
@@ -203,13 +223,12 @@
       fill.intensity = lerpCfg.emissive * 0.8;
     }
 
-    scene.traverse(obj => {
-      if (!obj.userData.isAura) return;
-      obj.material.uniforms.uTime.value      = t;
-      obj.material.uniforms.uIntensity.value = 0.4 + volume * 1.2 + (currentState === 'thinking' ? 0.5 : 0);
-      obj.material.uniforms.uColor.value.lerp(new THREE.Color(targetCfg.color), 0.03);
-      obj.rotation.y = t * 0.02;
-    });
+    if (aura) {
+      aura.material.uniforms.uTime.value      = t;
+      aura.material.uniforms.uIntensity.value = 0.4 + volume * 1.2 + (currentState === 'thinking' ? 0.5 : 0);
+      aura.material.uniforms.uColor.value.lerp(new THREE.Color(targetCfg.color), 0.03);
+      aura.rotation.y = t * 0.02;
+    }
 
     renderer.render(scene, camera);
   }
@@ -248,7 +267,7 @@
     while (common < words.length && common < _lastWords.length && words[common] === _lastWords[common]) common++;
 
     // se o texto mudou/encolheu (ex.: correção do reconhecimento), reconstrói
-    if (common < _lastWords.length) { transEl.innerHTML = ''; common = 0; }
+    if (common < _lastWords.length) { transEl.textContent = ''; common = 0; }
 
     for (let i = common; i < words.length; i++) {
       const span = document.createElement('span');
@@ -260,59 +279,116 @@
     transEl.scrollTop = transEl.scrollHeight; // mantém as palavras novas visíveis embaixo
   }
 
+  // ── Modo karaoke ──────────────────────────────────────
+  // Mostra a resposta do Samuel palavra por palavra, sincronizada com o stream:
+  // a palavra atual brilha, as anteriores ficam esmaecidas.
+  function resetKaraoke() {
+    _lastWords = [];
+    if (!transEl) return;
+    transEl.classList.add('vm-transcript-live');
+    transEl.textContent = '';
+  }
+
+  function appendKaraokeToken(token) {
+    if (!transEl) return;
+    const words = String(token || '').split(/\s+/).filter(Boolean);
+    transEl.querySelectorAll('.vm-word.vm-current').forEach(el => {
+      el.classList.remove('vm-current');
+      el.classList.add('vm-past');
+    });
+    for (const w of words) {
+      const span = document.createElement('span');
+      span.className = 'vm-word vm-current';
+      span.textContent = w + ' ';
+      transEl.appendChild(span);
+    }
+    transEl.scrollTop = transEl.scrollHeight;
+  }
+
+  function finalizeKaraoke() {
+    transEl?.querySelectorAll('.vm-word.vm-current').forEach(el => {
+      el.classList.remove('vm-current');
+      el.classList.add('vm-past');
+    });
+  }
+
+  function ensureAudioCtx() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.7;
+      analyserBuf = new Uint8Array(analyser.frequencyBinCount);
+      analyser.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+
   function connectAudioElement(audioEl) {
     try {
-      if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.7;
-        analyserBuf = new Uint8Array(analyser.frequencyBinCount);
-        analyser.connect(audioCtx.destination);
-      }
+      ensureAudioCtx();
       if (audioEl._vmConnected) return;
       audioCtx.createMediaElementSource(audioEl).connect(analyser);
       audioEl._vmConnected = true;
     } catch(e) { console.warn('[VoiceMode] audio analyser:', e); }
   }
 
+  /**
+   * Conecta o stream do microfone ao analyser de visualização.
+   * IMPORTANTE: micAnalyser NÃO conecta ao destination (evita loopback nos alto-falantes).
+   * Passa por um GainNode cujo valor vem de state.micSens (0.5–3.0) — a sensibilidade
+   * ajustada nas Configurações → Voz afeta o volume "enxergado" pelo orb.
+   */
   function connectMicStream(stream) {
     try {
-      if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        // analyser do TTS precisa de destination para o áudio sair
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.6;
-        analyserBuf = new Uint8Array(analyser.frequencyBinCount);
-        analyser.connect(audioCtx.destination);
-      }
-      // micAnalyser separado: apenas para leitura de amplitude (visualização)
-      // NÃO conecta ao destination — evita o loopback do microfone nos alto-falantes
+      ensureAudioCtx();
+      micStreamRef = stream;
       if (!micAnalyser) {
         micAnalyser = audioCtx.createAnalyser();
         micAnalyser.fftSize = 256;
         micAnalyser.smoothingTimeConstant = 0.6;
-        // sem micAnalyser.connect(audioCtx.destination)
+        micBuf = new Uint8Array(micAnalyser.frequencyBinCount);
       }
-      audioCtx.createMediaStreamSource(stream).connect(micAnalyser);
+      if (!micGain) {
+        micGain = audioCtx.createGain();
+        micGain.gain.value = Number(window.micGainValue) || 1.0;
+      }
+      micSource = audioCtx.createMediaStreamSource(stream);
+      micSource.connect(micGain);
+      micGain.connect(micAnalyser);
+      // sem micAnalyser.connect(audioCtx.destination) — sem loopback
     } catch(e) { console.warn('[VoiceMode] mic analyser:', e); }
   }
 
   function unlockAudio() {
-    if (!audioCtx) {
-      try {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.7;
-        analyserBuf = new Uint8Array(analyser.frequencyBinCount);
-        analyser.connect(audioCtx.destination);
-      } catch { /* ok */ }
-    }
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
+    try { ensureAudioCtx(); } catch { /* ok */ }
+  }
+
+  /**
+   * Cleanup completo de áudio — chamado pelo close().
+   * Encerra streams, desconecta nós e fecha o AudioContext (libera o dispositivo).
+   */
+  function disconnectAudio() {
+    try { micStreamRef?.getTracks().forEach(t => t.stop()); } catch { /* ok */ }
+    micStreamRef = null;
+    try { micSource?.disconnect(); } catch { /* ok */ }
+    try { micGain?.disconnect(); } catch { /* ok */ }
+    micSource = null; micGain = null;
+    micAnalyser = null; micBuf = null;
+    targetVolume = 0; volume = 0;
+    try {
+      if (audioCtx && audioCtx.state !== 'closed') {
+        // analyser do TTS fica conectado ao destination: só fecha se não houver áudio tocando
+        if (!_hasActiveAudio()) audioCtx.close().catch(() => {});
+      }
+    } catch { /* ok */ }
+    if (!_hasActiveAudio()) { audioCtx = null; analyser = null; analyserBuf = null; }
+  }
+
+  function _hasActiveAudio() {
+    try { return audioCtx && audioCtx.state === 'running' && audioCtx.destination; }
+    catch { return false; }
   }
 
   document.addEventListener('click', unlockAudio, { passive: true });
@@ -331,31 +407,65 @@
 
   function open() {
     if (!overlay) return;
+    overlay.classList.remove('vm-closing');   // cancela fade-out pendente
+    overlay.classList.remove('vm-hidden');
     unlockAudio();
     initThree();
     loadGLB();
-    overlay.classList.remove('vm-hidden');
     resizeCanvas();
-    setState('idle');
-    setTranscript('Toque no microfone para falar');
-    setHint('Toque no microfone, fale e tecle Enter para enviar');
+    syncDuplexBadge();
+    const duplex = window.SamuelDuplex?.get?.();
+    if (duplex?.active) {
+      // Sessão duplex: escuta é contínua — copy diferente
+      setState('listening');
+      setTranscript(duplex.enabled ? 'Ouvindo... apenas fale.' : 'Escuta pausada — clique no mic para retomar.');
+      setHint(duplex.enabled ? 'Voz contínua ativa — fale por cima para me interromper.' : 'Clique no mic para retomar a escuta.');
+    } else {
+      setState('idle');
+      setTranscript('Toque no microfone para falar');
+      setHint('Toque no microfone, fale e tecle Enter para enviar');
+    }
     showConfirm(false);
   }
 
+  /**
+   * Fecha o Voice Mode com fade-out visual e cleanup TOTAL de recursos.
+   * FIX crítico: antes chamava disconnectAudio() que não existia (ReferenceError),
+   * o que abortava o resto da função e deixava mic/rec/status vazando.
+   */
   function close() {
-    if (!overlay) return;
-    window._voiceModeStopMic?.(); // para o mic e limpa texto pendente (evita vazamento)
-    overlay.classList.add('vm-hidden');
-    disconnectAudio();
-    setState('idle');
-    setTranscript('');
-    setHint('');
-    showConfirm(false);
+    if (!overlay || overlay.classList.contains('vm-hidden')) return;
+
+    // Feedback visual: fade-out antes de esconder
+    overlay.classList.add('vm-closing');
+
+    // Para mic/transcrição imediatamente (evita vazamento)
+    window._voiceModeStopMic?.();
+
+    window.setTimeout(() => {
+      // Se open() foi chamado durante o fade-out (vm-closing removido), não esconde
+      if (!overlay.classList.contains('vm-closing')) return;
+      overlay.classList.remove('vm-closing');
+      overlay.classList.add('vm-hidden');
+      disconnectAudio();
+      setState('idle');
+      setTranscript('');
+      setHint('');
+      showConfirm(false);
+      console.log('[VoiceMode] Fechado — recursos liberados.');
+    }, 280);
   }
 
   if (micBtn) micBtn.addEventListener('click', () => {
     unlockAudio();
-    // Se já está gravando/ouvindo, aciona pausa/stop para poder revisar o texto
+    // Sessão duplex ativa: o mic é contínuo — o botão só pausa/retoma a escuta
+    const duplex = window.SamuelDuplex?.get?.();
+    if (duplex?.active) {
+      if (duplex.enabled) { duplex.pause();  setHint('Escuta pausada — clique para retomar.'); }
+      else                { duplex.resume(); setHint('Ouvindo... pode falar.'); }
+      return;
+    }
+    // Modo clássico: gravação com start/stop manual
     if (window._vmRec) {
       window._voiceModePauseMic?.();
     } else {
@@ -370,18 +480,63 @@
     });
   }
 
-  // Tecla Enter no Modo Imersivo para confirmar envio
+  // ÚNICO handler de teclado do Voice Mode (Enter/ESC).
+  // Antes havia um duplicado em app.js → _voiceModeConfirm disparava 2x por tecla.
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && window.VoiceMode?.isOpen()) {
+    if (!window.VoiceMode?.isOpen()) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       unlockAudio();
       window._voiceModeConfirm?.();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      window.interruptSamuel?.('voice_mode_close'); // para fala/geração e limpa fila
+      close();
     }
   });
 
   if (exitBtn) exitBtn.addEventListener('click', close);
   document.getElementById('vmOpenBtn')?.addEventListener('click', () => {
     overlay?.classList.contains('vm-hidden') ? open() : close();
+  });
+
+  // ── Integração com a sessão duplex (VOZ CONTÍNUA) ──
+  function syncDuplexBadge() {
+    const duplex = window.SamuelDuplex?.get?.();
+    if (duplexBadge) duplexBadge.classList.toggle('on', !!(duplex?.active));
+  }
+
+  // ── Painel de métricas de voz (TTFA, turnos, barge-ins) ──
+  let metricsEl = null;
+  function ensureMetricsPanel() {
+    if (metricsEl || !overlay) return;
+    metricsEl = document.createElement('div');
+    metricsEl.className = 'vm-voice-metrics';
+    overlay.appendChild(metricsEl);
+  }
+
+  function updateVoiceMetrics() {
+    const m = window.__voiceMetrics;
+    if (!m) return;
+    ensureMetricsPanel();
+    if (!metricsEl) return;
+    const ttfas = m.ttfa || [];
+    const last = ttfas.length ? ttfas[ttfas.length - 1] : null;
+    const avg = ttfas.length ? Math.round(ttfas.reduce((a, b) => a + b, 0) / ttfas.length) : null;
+    metricsEl.innerHTML =
+      `<span>⚡ 1º áudio: <b>${last !== null ? last + 'ms' : '—'}</b></span>` +
+      `<span>média: <b>${avg !== null ? avg + 'ms' : '—'}</b></span>` +
+      `<span>🗣 turnos: <b>${m.turns || 0}</b></span>` +
+      `<span>✋ interrupções: <b>${m.bargeIns || 0}</b></span>`;
+    metricsEl.classList.add('on');
+  }
+
+  // Pulso visual quando o usuário interrompe o Samuel por voz
+  window.addEventListener('samuel-barge-in', () => {
+    if (!bargeEl) return;
+    bargeEl.classList.remove('active');
+    void bargeEl.offsetWidth; // reinicia a animação
+    bargeEl.classList.add('active');
   });
 
   window.VoiceMode = {
@@ -393,8 +548,14 @@
     showConfirm,
     connectAudioElement,
     connectMicStream,
+    getMicGain: () => micGain,
+    resetKaraoke,
+    appendKaraokeToken,
+    finalizeKaraoke,
     disconnectAudio,
     unlockAudio,
+    syncDuplexBadge,
+    updateVoiceMetrics,
     isOpen: () => overlay && !overlay.classList.contains('vm-hidden')
   };
   console.log('[VoiceMode] Pronto.');

@@ -7,9 +7,10 @@ import { arbiter } from './arbiter.js';
 import { queryRewrite } from './queryRewrite.js';
 import { reflex } from './reflex.js';
 import { skillFastPath } from './skillFastPath.js';
+import { agentIntegration } from './agentIntegration.js';
 import { planGeneration } from './planGeneration.js';
 import { selfCritique } from './selfCritique.js';
-import { approvalGate } from './approvalGate.js';
+import { approvalGate, processApprovalResponse } from './approvalGate.js';
 import { execution } from './execution.js';
 import { finalize } from './finalize.js';
 import { memory, facts, history as historyStore } from '../memory/index.js';
@@ -28,6 +29,7 @@ import { semanticAdd, semanticSearch }   from '../memory/semantic.js';
 import { getRollingSummary, triggerRollingSummary, WORKING_MEMORY_MSGS } from './summarize.js';
 import { createRunAudit, finishRunAudit, recordStage } from '../system/runAudit.js';
 import { buildModeContext, filterToolsForMode, getSessionMode } from '../system/operationModes.js';
+import { cacheMediaFromUrl, saveMediaDataUri } from '../media/store.js';
 
 const STAGES = [
   { name: 'emotionDetect',  fn: emotionDetect },
@@ -36,6 +38,8 @@ const STAGES = [
   { name: 'queryRewrite',   fn: queryRewrite },
   { name: 'arbiter',        fn: arbiter },
   { name: 'reflex',         fn: reflex },
+  // Estágio de integração com agentes externos - detecta e executa pedidos de multi-agentes
+  { name: 'agentIntegration', fn: agentIntegration },
   { name: 'responseCache',  fn: responseCacheStage },
   { name: 'skillFastPath',  fn: skillFastPath },
   // Os três estágios abaixo são pulados automaticamente para mensagens simples
@@ -59,12 +63,26 @@ const FORCE_SKIP = new Set(
  * @param {Array}  input.tools      - Tools disponíveis
  * @param {Function} input.onUpdate - Callback para atualizações em tempo real
  */
-export async function runPipeline({ userMessage, sessionId, tools, voice, onUpdate, onStreamToken, isCancelled, abortSignal }) {
+export async function runPipeline({ userMessage, sessionId, tools, voice, inputSource = 'text', onUpdate, onStreamToken, isCancelled, abortSignal }) {
   const audit = createRunAudit({ sessionId, userMessage });
   // Lê o histórico ANTES de salvar a mensagem atual — o planGeneration anexa
   // ctx.userMessage por conta própria; salvar antes duplicava a mensagem no prompt.
   const sessionHistory = memory.getHistory(sessionId, WORKING_MEMORY_MSGS);
   memory.addMessage(sessionId, 'user', userMessage);
+
+  // ── Salto 1 (Auditoria 2026-09-16): retomada de aprovação pendente ─────────
+  // Se há um plano aguardando "sim/não", a mensagem do usuário é processada AQUI,
+  // antes de reflex/cache/fastpath (que capturariam um "sim" solto) e antes do LLM.
+  const approvalCheck = processApprovalResponse({ sessionId, effectiveMessage: userMessage, userMessage });
+  if (approvalCheck && approvalCheck.action !== 'approved') {
+    const map = {
+      cancelled: 'Ok, cancelei a ação.',
+      expired: 'A confirmação anterior expirou. Peça de novo o que deseja executar.',
+      ambiguous: 'Não entendi. Diga "sim" para aprovar a ação pendente ou "não" para cancelar.',
+    };
+    const msg = map[approvalCheck.action];
+    if (msg) return { message: msg, toolsUsed: [] };
+  }
 
   // Resumo rolante: o que já saiu da janela verbatim, condensado (memória de trabalho)
   const sessionSummary = getRollingSummary(sessionId);
@@ -96,10 +114,16 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
     operationMode,
     modeContext: buildModeContext(operationMode),
     voice: voice || 'jarvis',
+    // Origem do input: 'voice' (duplex/VAD) → respostas curtas e faláveis no system prompt
+    inputSource,
     onUpdate: onUpdate || (() => {}),
     onStreamToken: onStreamToken || null,
     // Barge-in: estágios de streaming checam isto e abortam a geração
     isCancelled: isCancelled || (() => false),
+    // Salto 1: retomada de plano aprovado — pula direto para execução
+    __resumeFrom: approvalCheck?.action === 'approved' ? 'execution' : null,
+    approvalResumed: approvalCheck?.action === 'approved' || false,
+    plan: approvalCheck?.action === 'approved' ? approvalCheck.plan : null,
     abortSignal: abortSignal || null,
     // Histórico desta sessão (sem a mensagem atual)
     history: sessionHistory,
@@ -118,13 +142,21 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
     isSimple: false,       // Arbiter decidiu: pergunta simples
     regexSimple: false,    // Arbiter: simples por match EXATO (cache só usa estes)
     needsApproval: false,  // ApprovalGate: requer aprovação humana
-    plan: null,            // Plano gerado
     error: null,           // Erro capturado
   };
 
   // Executa cada estágio em sequência
   const pipelineStart = Date.now();
+  // Salto 1: na retomada de aprovação, pula os estágios anteriores à execução
+  let resumeHit = !ctx.__resumeFrom;
   for (const stage of STAGES) {
+    if (!resumeHit) {
+      if (stage.name !== ctx.__resumeFrom) {
+        recordStage(audit, { name: stage.name, ms: 0, skipped: true, reason: 'approval_resume' });
+        continue;
+      }
+      resumeHit = true;
+    }
     if (ctx.isCancelled() || ctx.abortSignal?.aborted) {
       ctx.cancelled = true;
       break;
@@ -252,13 +284,24 @@ export async function runPipeline({ userMessage, sessionId, tools, voice, onUpda
 
   // Mídia gerada por ferramentas. Mantém `images` por compatibilidade e expõe
   // um contrato único para imagem e vídeo na interface.
+  // URLs externas e data URIs são normalizadas para o store local (/media/:hash.ext)
+  // para que o chat renderize a mídia em tempo real e ela continue funcionando
+  // depois (arquivos externos expiram; o CSP bloqueia hotlink aleatório).
   const media = [];
   for (const entry of ctx.toolResults || []) {
     const result = entry?.result;
     if (!result) continue;
     const imageUrls = Array.isArray(result.images) ? result.images : (result.imageUrl ? [result.imageUrl] : []);
-    for (const url of imageUrls) media.push({ type: 'image', url, provider: result.provider || null });
-    if (result.videoUrl) media.push({ type: 'video', url: result.videoUrl, provider: result.provider || null });
+    for (const url of imageUrls) {
+      const local = await (String(url || '').startsWith('data:')
+        ? saveMediaDataUri(url)
+        : cacheMediaFromUrl(url));
+      media.push({ type: 'image', url: local?.url || url, provider: result.provider || null });
+    }
+    if (result.videoUrl) {
+      const local = await cacheMediaFromUrl(result.videoUrl);
+      media.push({ type: 'video', url: local?.url || result.videoUrl, provider: result.provider || null });
+    }
   }
   const uniqueMedia = media.filter((item, index, items) =>
     typeof item.url === 'string' && items.findIndex(other => other.type === item.type && other.url === item.url) === index

@@ -1,0 +1,29 @@
+{
+  "name": "uncensored-ai-proxy",
+  "version": "1.0.0",
+  "description": "Proxy local para Uncensored.com AI com autenticacao JWT",
+  "main": "uncensored_ai_proxy.js",
+  "type": "module",
+  "scripts": {
+    "start": "node uncensored_ai_proxy.js",
+    "dev": "node --watch uncensored_ai_proxy.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "node-fetch": "^3.3.2",
+    "dotenv": "^16.3.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "uncensored",
+    "ai",
+    "proxy",
+    "jwt",
+    "llm"
+  ],
+  "author": "Samuel AI",
+  "license": "MIT"
+}

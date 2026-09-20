@@ -4,13 +4,25 @@
  * Permite chamar qualquer script em src/tools/python-skills/
  */
 
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import { readdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const execAsync = promisify(exec);
+
+// ─── Salto 1 (Auditoria 2026-09-16): execução SEM shell ────────────────────────
+// Antes: exec(`python "skill.py" "argsJson"`, { shell: true }) — o escape só de
+// `"` permitia command injection via args (ex.: query com `" & del /q ... & "`).
+// Agora: spawn com ARRAY de argv e shell desativado — os argumentos são dados,
+// nunca interpretados. Um `& whoami` dentro do JSON vira texto, não comando.
+export const PYTHON_SKILL_NO_SHELL = true;
+
+/** Monta o comando de execução como argv puro (auditável pelo Chimera/tests). */
+export function buildSkillCommand(pythonCmd, skillPath, args) {
+  return { file: pythonCmd, args: [skillPath, JSON.stringify(args ?? {})], shell: false };
+}
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PYTHON_SKILLS_DIR = join(__dirname, '../python-skills');
 
@@ -99,30 +111,50 @@ export default {
       return { error: 'Python não encontrado. Instale Python 3.10+.' };
     }
 
-    // Passa args como JSON via stdin/argumento
-    const argsJson = JSON.stringify(args).replace(/"/g, '\\"');
-    const timeout  = this.timeoutForSkill(skill);
+    // Execução sem shell: argv array — argumentos jamais são interpretados.
+    const { file, args: argv } = buildSkillCommand(pythonCmd, skillPath, args);
+    const timeout = this.timeoutForSkill(skill);
 
-    try {
-      const { stdout, stderr } = await execAsync(
-        `${pythonCmd} "${skillPath}" "${argsJson}"`,
-        { timeout, shell: true }
-      );
+    return await new Promise((resolvePromise) => {
+      let stdout = '';
+      let stderr = '';
+      let done = false;
 
-      if (stderr && !stdout) return { error: stderr.trim() };
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(killer);
+        resolvePromise(res);
+      };
 
+      let child;
       try {
-        return JSON.parse(stdout.trim());
-      } catch {
-        return { success: true, output: stdout.trim() };
+        child = spawn(file, argv, { shell: false, windowsHide: true });
+      } catch (err) {
+        return resolvePromise({ error: `Erro ao executar skill ${skill}: ${err.message}` });
       }
-    } catch (err) {
-      // err.killed = processo morto pelo timeout — erro de TEMPO, não de código.
-      // Mensagem distinta para o executor NÃO re-tentar nem acionar o healer.
-      if (err.killed) {
-        return { error: `Skill ${skill} excedeu o tempo limite de ${Math.round(timeout / 1000)}s.`, timedOut: true };
-      }
-      return { error: `Erro ao executar skill ${skill}: ${err.message}` };
-    }
+
+      const killer = setTimeout(() => {
+        try { child.kill(); } catch { /* ignore */ }
+        // Timeout é erro de TEMPO, não de código: o executor NÃO re-tenta nem aciona o healer.
+        finish({ error: `Skill ${skill} excedeu o tempo limite de ${Math.round(timeout / 1000)}s.`, timedOut: true });
+      }, timeout);
+
+      child.stdout?.on('data', (d) => { stdout += d.toString(); });
+      child.stderr?.on('data', (d) => { stderr += d.toString(); });
+
+      child.on('error', (err) => {
+        finish({ error: `Não consegui executar o Python ("${pythonCmd}"). Instale Python 3.10+. (${err.message})` });
+      });
+
+      child.on('close', () => {
+        if (stderr && !stdout) return finish({ error: stderr.trim() });
+        try {
+          finish(JSON.parse(stdout.trim()));
+        } catch {
+          finish({ success: true, output: stdout.trim() });
+        }
+      });
+    });
   },
 };

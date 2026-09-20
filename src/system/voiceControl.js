@@ -4,6 +4,8 @@
  */
 
 export function voiceForEvent(kind, fallback = null, env = process.env) {
+  // Guard: cliente malformado (ex: voice:true) não pode virar "nome de voz"
+  if (fallback && typeof fallback !== 'string') fallback = null;
   // Se o usuário selecionou explicitamente uma voz no chat/UI para o evento:
   if (fallback && (kind === 'normal' || !env[`TTS_VOICE_${String(kind).toUpperCase()}`])) {
     return String(fallback).toLowerCase();

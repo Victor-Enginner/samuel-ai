@@ -1,6 +1,17 @@
-import { createAgnesVideo, getAgnesConfig, getAgnesVideo, waitForAgnesVideo } from '../../media/providers/agnes.js';
+import { createAgnesVideo, getAgnesConfig, getAgnesVideo, waitForAgnesVideo, isAgnesConfigured } from '../../media/providers/agnes.js';
+import {
+  createFreeLLMApiVideo,
+  getFreeLLMApiVideo,
+  isFreeLLMApiMediaConfigured,
+  waitForFreeLLMApiVideo,
+} from '../../media/providers/freellmapi.js';
 
 const DURATION_FRAMES = { 3: 81, 5: 121, 10: 241, 18: 441 };
+
+/** Emite progresso em tempo real para a interface (WS media_progress) quando disponível. */
+function reportProgress(context, event) {
+  try { context?.onProgress?.(event); } catch { /* progresso nunca derruba a geração */ }
+}
 
 function statusMessage(result) {
   if (result.status === 'completed') return 'Vídeo gerado com sucesso.';
@@ -50,10 +61,43 @@ export default {
         aguardar = false,
       } = args || {};
       if (acao === 'consultar') {
+        // Consulta na Agnes; se o id veio do FreeLLMAPI (prefixo fllm_), consulta lá.
+        if (String(video_id || '').startsWith('fllm_') && isFreeLLMApiMediaConfigured()) {
+          const result = await getFreeLLMApiVideo(String(video_id).slice(5), { signal: context.signal });
+          return { ...result, message: statusMessage(result) };
+        }
         const result = await getAgnesVideo(video_id, { signal: context.signal });
         return { ...result, message: statusMessage(result) };
       }
       if (!String(descricao || '').trim()) throw new Error('Descreva o vídeo que deseja criar.');
+
+      // Camada 2: FreeLLMAPI — quando a Agnes não está configurada.
+      if (!isAgnesConfigured() && isFreeLLMApiMediaConfigured()) {
+        try {
+          reportProgress(context, { tool: 'gerar_video', provider: 'freellmapi', status: 'generating', message: 'Gerando vídeo via FreeLLMAPI... isso pode levar alguns minutos.' });
+          const created = await createFreeLLMApiVideo({ prompt: descricao, width: largura, height: altura, seconds: duracao }, { signal: context.signal });
+          if (created.status === 'completed' && created.videoUrl) {
+            return { ...created, message: 'Vídeo gerado com sucesso.' };
+          }
+          if (created.videoId) {
+            const prefixedId = `fllm_${created.videoId}`;
+            if (!aguardar) {
+              return {
+                ...created,
+                videoId: prefixedId,
+                message: `O vídeo entrou em produção. Identificador: ${prefixedId}.`,
+              };
+            }
+            const completed = await waitForFreeLLMApiVideo(created.videoId, { signal: context.signal });
+            return { ...completed, videoId: prefixedId, message: statusMessage(completed) };
+          }
+        } catch (mediaError) {
+          if (context.signal?.aborted) throw mediaError;
+          console.warn(`  [gerar_video] FreeLLMAPI falhou, seguindo para a Agnes/erro: ${mediaError.message?.slice(0, 80)}`);
+          // sem FreeLLMAPI: deixa o fluxo original da Agnes tratar (e falhar com mensagem clara)
+        }
+      }
+
       const created = await createAgnesVideo({
         prompt: descricao,
         image: imagem_referencia,
@@ -65,6 +109,7 @@ export default {
         seed: semente,
       }, { signal: context.signal });
       if (!aguardar) {
+        reportProgress(context, { tool: 'gerar_video', provider: 'agnes', status: 'queued', message: 'Vídeo entrou em produção na Agnes.' });
         return {
           ...created,
           message: `O vídeo entrou em produção. Identificador: ${created.videoId}.`,

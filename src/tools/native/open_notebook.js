@@ -1,52 +1,66 @@
 /**
  * Tool: open_notebook
- * Notebooks de IA com Open Notebook
+ * Gerenciamento de notebooks com Open Notebook
  * 
- * Open Notebook é uma implementação open-source do Notebook LM
- * com mais flexibilidade e recursos
- * Site: https://www.open-notebook.ai
- * GitHub: https://github.com/lfnovo/open-notebook
+ * Open Notebook e uma aplicacao de notebook open-source similar ao Notion
+ * Site: https://github.com/lfnovo/open-notebook
  * 
  * Requisitos:
- * - Open Notebook deve estar rodando (local ou remoto)
- * - Configure OPEN_NOTEBOOK_URL no .env
- * - Configure OPEN_NOTEBOOK_API_KEY para autenticação
+ * - Configure OPEN_NOTEBOOK_URL no .env (ex: http://localhost:3000)
+ * - Configure OPEN_NOTEBOOK_API_KEY para autenticacao
  */
 
 import fetch from 'node-fetch';
-import { exec, spawn } from 'child_process';
-import { promisify } from 'util';
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'fs';
-import { join } from 'path';
-
-const execAsync = promisify(exec);
 
 export default {
   name: 'open_notebook',
-  description: 'Cria, edita e executa notebooks de IA usando Open Notebook. Permite interação com modelos de linguagem em ambiente de notebook colaborativo.',
+  description: 'Gerencia notebooks, paginas e bases de conhecimento usando Open Notebook. Alternativa open-source ao Notion para organizacao de informacoes.',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        description: 'Ação a ser executada',
+        description: 'Acao a ser executada',
         enum: [
-          'create',            // Criar novo notebook
-          'update',            // Atualizar notebook
-          'delete',            // Deletar notebook
-          'list',              // Listar notebooks
-          'execute',           // Executar célula
-          'execute_all',       // Executar todas as células
-          'run_query',         // Executar query de IA
-          'install',           // Instalar Open Notebook localmente
-          'start',             // Iniciar servidor
-          'stop',              // Parar servidor
-          'check_status',      // Verificar status
+          // Notebooks
+          'create_notebook',     // Criar um novo notebook
+          'update_notebook',     // Atualizar um notebook
+          'delete_notebook',     // Remover um notebook
+          'list_notebooks',      // Listar notebooks
+          'get_notebook',        // Obter detalhes de um notebook
+          
+          // Pages
+          'create_page',         // Criar uma nova pagina
+          'update_page',         // Atualizar uma pagina
+          'delete_page',         // Remover uma pagina
+          'list_pages',          // Listar paginas
+          'get_page',            // Obter detalhes de uma pagina
+          'search_pages',        // Buscar paginas
+          
+          // Blocks
+          'create_block',        // Criar um novo bloco
+          'update_block',        // Atualizar um bloco
+          'delete_block',        // Remover um bloco
+          'list_blocks',         // Listar blocos de uma pagina
+          
+          // Database
+          'create_database',     // Criar uma nova base de dados
+          'update_database',     // Atualizar uma base de dados
+          'query_database',      // Consultar uma base de dados
+          
+          // Import/Export
+          'import_notion',       // Importar do Notion
+          'export_markdown',     // Exportar como Markdown
+          'export_pdf',          // Exportar como PDF
+          
+          // Utilities
+          'search',              // Busca global
+          'get_stats',           // Obter estatisticas
         ],
         required: true,
       },
       
-      // Parâmetros de notebook
+      // Notebook parameters
       notebook_id: {
         type: 'string',
         description: 'ID do notebook',
@@ -55,69 +69,118 @@ export default {
         type: 'string',
         description: 'Nome do notebook',
       },
-      
-      // Parâmetros de célula
-      cell_id: {
+      notebook_icon: {
         type: 'string',
-        description: 'ID da célula',
+        description: 'Icone do notebook (emoji ou URL)',
       },
-      cell_type: {
+      notebook_color: {
         type: 'string',
-        description: 'Tipo da célula',
-        enum: ['code', 'markdown', 'text', 'ai'],
-        default: 'ai',
-      },
-      content: {
-        type: 'string',
-        description: 'Conteúdo da célula ou do notebook',
+        description: 'Cor do notebook (hex ou nome)',
       },
       
-      // Parâmetros de execução
-      model: {
+      // Page parameters
+      page_id: {
         type: 'string',
-        description: 'Modelo de IA a ser usado',
-        default: 'openrouter/auto',
+        description: 'ID da pagina',
       },
-      temperature: {
+      parent_id: {
+        type: 'string',
+        description: 'ID da pagina pai (para hierarquia)',
+      },
+      page_title: {
+        type: 'string',
+        description: 'Titulo da pagina',
+      },
+      page_content: {
+        type: 'string',
+        description: 'Conteudo da pagina (Markdown)',
+      },
+      page_template: {
+        type: 'string',
+        description: 'Template para a pagina',
+      },
+      
+      // Block parameters
+      block_id: {
+        type: 'string',
+        description: 'ID do bloco',
+      },
+      block_type: {
+        type: 'string',
+        description: 'Tipo do bloco',
+        enum: ['text', 'heading', 'bullet', 'number', 'toggle', 'code', 'quote', 'divider', 'image', 'video', 'embed', 'table', 'board', 'callout'],
+      },
+      block_content: {
+        type: 'string',
+        description: 'Conteudo do bloco',
+      },
+      block_position: {
         type: 'number',
-        description: 'Temperatura (0-2)',
-        default: 0.7,
-        minimum: 0,
-        maximum: 2,
-      },
-      max_tokens: {
-        type: 'number',
-        description: 'Máximo de tokens',
-        default: 1000,
+        description: 'Posicao do bloco',
       },
       
-      // Query de IA
+      // Database parameters
+      database_id: {
+        type: 'string',
+        description: 'ID da base de dados',
+      },
+      database_name: {
+        type: 'string',
+        description: 'Nome da base de dados',
+      },
+      database_schema: {
+        type: 'object',
+        description: 'Esquema da base de dados',
+        additionalProperties: {
+          type: 'object',
+          properties: {
+            type: { type: 'string' },
+            name: { type: 'string' },
+            options: { type: 'object' },
+          },
+        },
+      },
+      database_query: {
+        type: 'object',
+        description: 'Consulta para a base de dados',
+        additionalProperties: true,
+      },
+      
+      // Search parameters
       query: {
         type: 'string',
-        description: 'Query para executar no notebook',
+        description: 'Termo de busca',
       },
-      context: {
-        type: 'array',
-        description: 'Contexto adicional (mensagens anteriores)',
-        items: { type: 'string' },
+      notebook_filter: {
+        type: 'string',
+        description: 'Filtrar por notebook',
       },
-      
-      // Configuração de servidor
-      port: {
+      limit: {
         type: 'number',
-        description: 'Porta do servidor',
-        default: 8000,
-      },
-      install_path: {
-        type: 'string',
-        description: 'Caminho para instalação',
-        default: 'external/open-notebook',
+        description: 'Limite de resultados',
+        default: 10,
       },
       
-      // Output
-      output_path: {
+      // Import parameters
+      notion_token: {
         type: 'string',
-        description: 'Caminho para salvar o notebook',
+        description: 'Token do Notion para importacao',
+      },
+      notion_page_id: {
+        type: 'string',
+        description: 'ID da pagina do Notion para importar',
+      },
+      
+      // Export parameters
+      export_format: {
+        type: 'string',
+        description: 'Formato de exportacao',
+        enum: ['markdown', 'html', 'pdf', 'json'],
+      },
+      include_children: {
+        type: 'boolean',
+        description: 'Incluir paginas filho na exportacao',
+        default: true,
       },
     },
     required: ['action'],
@@ -125,625 +188,442 @@ export default {
 
   async execute(params) {
     const { action } = params;
-    const baseUrl = process.env.OPEN_NOTEBOOK_URL || 'http://localhost:8000';
+    const openNotebookUrl = process.env.OPEN_NOTEBOOK_URL || 'http://localhost:3000';
     const apiKey = process.env.OPEN_NOTEBOOK_API_KEY;
 
+    if (!apiKey && action !== 'health_check' && action !== 'get_stats') {
+      return {
+        error: 'OPEN_NOTEBOOK_API_KEY nao configurado no .env. Configure sua chave API do Open Notebook.',
+        instructions: '1. Obtenha sua chave no painel do Open Notebook\n2. Adicione ao .env: OPEN_NOTEBOOK_API_KEY=sua_chave_aqui\n3. Configure OPEN_NOTEBOOK_URL se nao for localhost',
+      };
+    }
+
     try {
+      let apiUrl = '';
+      let method = 'GET';
+      let payload = {};
+
+      // Extrai parametros especificos
+      const {
+        notebook_id, notebook_name, notebook_icon, notebook_color,
+        page_id, parent_id, page_title, page_content, page_template,
+        block_id, block_type, block_content, block_position,
+        database_id, database_name, database_schema, database_query,
+        query, notebook_filter, limit = 10,
+        notion_token, notion_page_id,
+        export_format, include_children = true,
+      } = params;
+
       switch (action) {
-        case 'create':
-          return await createNotebook(params, apiKey, baseUrl);
+        // ==================== NOTEBOOKS ====================
+        case 'create_notebook':
+          apiUrl = `${openNotebookUrl}/api/v1/notebooks`;
+          method = 'POST';
+          payload = {
+            name: notebook_name,
+            icon: notebook_icon,
+            color: notebook_color,
+          };
+          break;
 
-        case 'update':
-          return await updateNotebook(params, apiKey, baseUrl);
+        case 'update_notebook':
+          if (!notebook_id) return { error: 'Informe notebook_id para atualizar.' };
+          apiUrl = `${openNotebookUrl}/api/v1/notebooks/${notebook_id}`;
+          method = 'PATCH';
+          payload = {
+            name: notebook_name,
+            icon: notebook_icon,
+            color: notebook_color,
+          };
+          break;
 
-        case 'delete':
-          return await deleteNotebook(params, apiKey, baseUrl);
+        case 'delete_notebook':
+          if (!notebook_id) return { error: 'Informe notebook_id para remover.' };
+          apiUrl = `${openNotebookUrl}/api/v1/notebooks/${notebook_id}`;
+          method = 'DELETE';
+          break;
 
-        case 'list':
-          return await listNotebooks(apiKey, baseUrl);
+        case 'list_notebooks':
+          apiUrl = `${openNotebookUrl}/api/v1/notebooks`;
+          break;
 
-        case 'execute':
-          return await executeCell(params, apiKey, baseUrl);
+        case 'get_notebook':
+          if (!notebook_id) return { error: 'Informe notebook_id.' };
+          apiUrl = `${openNotebookUrl}/api/v1/notebooks/${notebook_id}`;
+          break;
 
-        case 'execute_all':
-          return await executeAllCells(params, apiKey, baseUrl);
+        // ==================== PAGES ====================
+        case 'create_page':
+          if (!page_title) return { error: 'Informe page_title para criar pagina.' };
+          apiUrl = `${openNotebookUrl}/api/v1/pages`;
+          method = 'POST';
+          payload = {
+            title: page_title,
+            content: page_content,
+            parent_id: parent_id,
+            notebook_id: notebook_id,
+            template: page_template,
+          };
+          break;
 
-        case 'run_query':
-          return await runQuery(params, apiKey, baseUrl);
+        case 'update_page':
+          if (!page_id) return { error: 'Informe page_id para atualizar.' };
+          apiUrl = `${openNotebookUrl}/api/v1/pages/${page_id}`;
+          method = 'PATCH';
+          payload = {
+            title: page_title,
+            content: page_content,
+            template: page_template,
+          };
+          break;
 
-        case 'install':
-          return await installOpenNotebook(params);
+        case 'delete_page':
+          if (!page_id) return { error: 'Informe page_id para remover.' };
+          apiUrl = `${openNotebookUrl}/api/v1/pages/${page_id}`;
+          method = 'DELETE';
+          break;
 
-        case 'start':
-          return await startOpenNotebook(params);
+        case 'list_pages':
+          apiUrl = `${openNotebookUrl}/api/v1/pages`;
+          if (notebook_id) {
+            apiUrl += `?notebook_id=${notebook_id}`;
+          }
+          if (parent_id) {
+            apiUrl += `${notebook_id ? '&' : '?'}parent_id=${parent_id}`;
+          }
+          if (limit) {
+            apiUrl += `${apiUrl.includes('?') ? '&' : '?'}limit=${limit}`;
+          }
+          break;
 
-        case 'stop':
-          return await stopOpenNotebook();
+        case 'get_page':
+          if (!page_id) return { error: 'Informe page_id.' };
+          apiUrl = `${openNotebookUrl}/api/v1/pages/${page_id}`;
+          break;
 
-        case 'check_status':
-          return await checkOpenNotebookStatus(baseUrl);
+        case 'search_pages':
+          if (!query) return { error: 'Informe query para busca.' };
+          apiUrl = `${openNotebookUrl}/api/v1/pages/search?q=${encodeURIComponent(query)}`;
+          if (notebook_id) apiUrl += `&notebook_id=${notebook_id}`;
+          if (limit) apiUrl += `&limit=${limit}`;
+          break;
+
+        // ==================== BLOCKS ====================
+        case 'create_block':
+          if (!page_id || !block_type) return { error: 'Informe page_id e block_type.' };
+          apiUrl = `${openNotebookUrl}/api/v1/blocks`;
+          method = 'POST';
+          payload = {
+            page_id,
+            type: block_type,
+            content: block_content,
+            position: block_position,
+          };
+          break;
+
+        case 'update_block':
+          if (!block_id) return { error: 'Informe block_id para atualizar.' };
+          apiUrl = `${openNotebookUrl}/api/v1/blocks/${block_id}`;
+          method = 'PATCH';
+          payload = {
+            type: block_type,
+            content: block_content,
+            position: block_position,
+          };
+          break;
+
+        case 'delete_block':
+          if (!block_id) return { error: 'Informe block_id para remover.' };
+          apiUrl = `${openNotebookUrl}/api/v1/blocks/${block_id}`;
+          method = 'DELETE';
+          break;
+
+        case 'list_blocks':
+          if (!page_id) return { error: 'Informe page_id.' };
+          apiUrl = `${openNotebookUrl}/api/v1/blocks?page_id=${page_id}`;
+          break;
+
+        // ==================== DATABASE ====================
+        case 'create_database':
+          if (!database_name) return { error: 'Informe database_name.' };
+          apiUrl = `${openNotebookUrl}/api/v1/databases`;
+          method = 'POST';
+          payload = {
+            name: database_name,
+            schema: database_schema || {},
+            page_id,
+          };
+          break;
+
+        case 'update_database':
+          if (!database_id) return { error: 'Informe database_id.' };
+          apiUrl = `${openNotebookUrl}/api/v1/databases/${database_id}`;
+          method = 'PATCH';
+          payload = {
+            name: database_name,
+            schema: database_schema,
+          };
+          break;
+
+        case 'query_database':
+          if (!database_id) return { error: 'Informe database_id.' };
+          apiUrl = `${openNotebookUrl}/api/v1/databases/${database_id}/query`;
+          method = 'POST';
+          payload = database_query || {};
+          break;
+
+        // ==================== IMPORT/EXPORT ====================
+        case 'import_notion':
+          if (!notion_token || !notion_page_id) {
+            return { error: 'Informe notion_token e notion_page_id para importacao.' };
+          }
+          apiUrl = `${openNotebookUrl}/api/v1/import/notion`;
+          method = 'POST';
+          payload = {
+            notion_token,
+            notion_page_id,
+            parent_id,
+            notebook_id,
+          };
+          break;
+
+        case 'export_markdown':
+          if (!page_id) return { error: 'Informe page_id para exportar.' };
+          apiUrl = `${openNotebookUrl}/api/v1/export/${page_id}?format=markdown`;
+          if (include_children) apiUrl += '&include_children=true';
+          break;
+
+        case 'export_pdf':
+          if (!page_id) return { error: 'Informe page_id para exportar.' };
+          apiUrl = `${openNotebookUrl}/api/v1/export/${page_id}?format=pdf`;
+          if (include_children) apiUrl += '&include_children=true';
+          break;
+
+        // ==================== UTILITIES ====================
+        case 'search':
+          if (!query) return { error: 'Informe query para busca.' };
+          apiUrl = `${openNotebookUrl}/api/v1/search?q=${encodeURIComponent(query)}`;
+          if (notebook_filter) apiUrl += `&notebook=${notebook_filter}`;
+          if (limit) apiUrl += `&limit=${limit}`;
+          break;
+
+        case 'get_stats':
+          apiUrl = `${openNotebookUrl}/api/v1/stats`;
+          break;
 
         default:
-          return { error: `Ação desconhecida: ${action}` };
+          return { error: `Acao desconhecida: ${action}` };
       }
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'SamuelAI/1.0',
+      };
+
+      if (apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      }
+
+      const response = await fetch(apiUrl, {
+        method,
+        headers,
+        body: method !== 'GET' ? JSON.stringify(payload) : null,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        let errorMsg = `Erro na API do Open Notebook: ${response.status}`;
+        
+        try {
+          const errorData = JSON.parse(errorText);
+          errorMsg = errorData.message || errorData.error || errorMsg;
+        } catch (e) {
+          errorMsg = errorText || errorMsg;
+        }
+
+        return {
+          error: errorMsg,
+          status: response.status,
+        };
+      }
+
+      const data = await response.json();
+
+      // Formatar resposta com base na acao
+      return formatOpenNotebookResponse(action, data);
+
     } catch (err) {
       return {
-        error: `Não foi possível executar ação no Open Notebook: ${err.message}`,
+        error: `Nao foi possivel executar acao no Open Notebook: ${err.message}`,
         action,
-        url: baseUrl,
-        instructions: '1. Instale localmente: action: "install"
-2. Inicie o servidor: action: "start"
-3. Verifique status: action: "check_status"',
+        url: process.env.OPEN_NOTEBOOK_URL,
+        instructions: '1. Inicie o Open Notebook: npm run start\n2. Configure no .env: OPEN_NOTEBOOK_URL=http://localhost:3000\n3. Obtenha OPEN_NOTEBOOK_API_KEY no painel de administracao',
       };
     }
   },
 };
 
 /**
- * Cria um novo notebook
+ * Formata a resposta com base na acao
  */
-async function createNotebook(params, apiKey, baseUrl) {
-  const { notebook_name, content, output_path, model = 'openrouter/auto' } = params;
+function formatOpenNotebookResponse(action, data) {
+  const defaultResponse = { success: true, data };
 
-  if (!notebook_name) {
-    return { error: 'notebook_name é obrigatório para action: "create"' };
+  // Notebooks
+  if (action.includes('notebook')) {
+    switch (action) {
+      case 'create_notebook':
+        return {
+          ...defaultResponse,
+          notebook: data,
+          message: 'Notebook criado com sucesso!',
+        };
+      case 'update_notebook':
+        return {
+          ...defaultResponse,
+          notebook: data,
+          message: 'Notebook atualizado com sucesso!',
+        };
+      case 'delete_notebook':
+        return {
+          ...defaultResponse,
+          message: 'Notebook removido com sucesso!',
+        };
+      case 'list_notebooks':
+        return {
+          ...defaultResponse,
+          notebooks: data.notebooks || data,
+          count: data.count || data.length || 0,
+        };
+      case 'get_notebook':
+        return {
+          ...defaultResponse,
+          notebook: data,
+        };
+    }
   }
 
-  const payload = {
-    name: notebook_name,
-    model,
-  };
-
-  if (content) {
-    payload.cells = [{ type: 'ai', content, model }];
+  // Pages
+  if (action.includes('page')) {
+    switch (action) {
+      case 'create_page':
+        return {
+          ...defaultResponse,
+          page: data,
+          message: 'Pagina criada com sucesso!',
+        };
+      case 'update_page':
+        return {
+          ...defaultResponse,
+          page: data,
+          message: 'Pagina atualizada com sucesso!',
+        };
+      case 'delete_page':
+        return {
+          ...defaultResponse,
+          message: 'Pagina removida com sucesso!',
+        };
+      case 'list_pages':
+      case 'search_pages':
+        return {
+          ...defaultResponse,
+          pages: data.pages || data,
+          count: data.count || data.length || 0,
+        };
+      case 'get_page':
+        return {
+          ...defaultResponse,
+          page: data,
+        };
+    }
   }
 
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
+  // Blocks
+  if (action.includes('block')) {
+    switch (action) {
+      case 'create_block':
+        return {
+          ...defaultResponse,
+          block: data,
+          message: 'Bloco criado com sucesso!',
+        };
+      case 'update_block':
+        return {
+          ...defaultResponse,
+          block: data,
+          message: 'Bloco atualizado com sucesso!',
+        };
+      case 'delete_block':
+        return {
+          ...defaultResponse,
+          message: 'Bloco removido com sucesso!',
+        };
+      case 'list_blocks':
+        return {
+          ...defaultResponse,
+          blocks: data.blocks || data,
+          count: data.count || data.length || 0,
+        };
+    }
   }
 
-  const response = await fetch(`${baseUrl}/api/v1/notebooks`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao criar notebook: ${response.status}`,
-      details: errorText,
-    };
+  // Database
+  if (action.includes('database')) {
+    switch (action) {
+      case 'create_database':
+        return {
+          ...defaultResponse,
+          database: data,
+          message: 'Base de dados criada com sucesso!',
+        };
+      case 'update_database':
+        return {
+          ...defaultResponse,
+          database: data,
+          message: 'Base de dados atualizada com sucesso!',
+        };
+      case 'query_database':
+        return {
+          ...defaultResponse,
+          results: data.results || data,
+          count: data.count || data.length || 0,
+        };
+    }
   }
 
-  const data = await response.json();
-
-  // Salvar localmente se solicitado
-  if (output_path) {
-    saveNotebookToFile(data, output_path);
-  }
-
-  return {
-    success: true,
-    notebook_id: data.id,
-    notebook_name: data.name,
-    url: data.url,
-    message: `Notebook "${notebook_name}" criado com sucesso!`,
-  };
-}
-
-/**
- * Atualiza um notebook
- */
-async function updateNotebook(params, apiKey, baseUrl) {
-  const { notebook_id, notebook_name, content, cell_id, cell_type = 'ai', model = 'openrouter/auto' } = params;
-
-  if (!notebook_id) {
-    return { error: 'notebook_id é obrigatório para action: "update"' };
-  }
-
-  const payload = {};
-
-  if (notebook_name) {
-    payload.name = notebook_name;
-  }
-
-  if (content) {
-    payload.cells = [{ type: cell_type, content, model }];
-  }
-
-  if (cell_id) {
-    payload.cell_id = cell_id;
-  }
-
-  if (model) {
-    payload.model = model;
-  }
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/notebooks/${notebook_id}`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao atualizar notebook: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    notebook_id: data.id,
-    notebook_name: data.name,
-    updated_at: data.updated_at,
-    message: 'Notebook atualizado com sucesso!',
-  };
-}
-
-/**
- * Deleta um notebook
- */
-async function deleteNotebook(params, apiKey, baseUrl) {
-  const { notebook_id } = params;
-
-  if (!notebook_id) {
-    return { error: 'notebook_id é obrigatório para action: "delete"' };
-  }
-
-  const headers = {
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/notebooks/${notebook_id}`, {
-    method: 'DELETE',
-    headers,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao deletar notebook: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  return {
-    success: true,
-    notebook_id,
-    message: 'Notebook deletado com sucesso!',
-  };
-}
-
-/**
- * Lista notebooks
- */
-async function listNotebooks(apiKey, baseUrl) {
-  const headers = {
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/notebooks`, {
-    method: 'GET',
-    headers,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao listar notebooks: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    notebooks: data.notebooks || data || [],
-    count: data.notebooks?.length || data.length || 0,
-  };
-}
-
-/**
- * Executa uma célula
- */
-async function executeCell(params, apiKey, baseUrl) {
-  const { notebook_id, cell_id, content, model = 'openrouter/auto', temperature = 0.7, max_tokens = 1000 } = params;
-
-  if (!notebook_id) {
-    return { error: 'notebook_id é obrigatório para action: "execute"' };
-  }
-
-  if (!cell_id && !content) {
-    return { error: 'Informe cell_id ou content para executar' };
-  }
-
-  const payload = {
-    model,
-    temperature,
-    max_tokens,
-  };
-
-  if (cell_id) {
-    payload.cell_id = cell_id;
-  }
-
-  if (content) {
-    payload.content = content;
-  }
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/notebooks/${notebook_id}/execute`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao executar célula: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    notebook_id,
-    cell_id: data.cell_id,
-    output: data.output,
-    execution_time: data.execution_time,
-    model: data.model,
-  };
-}
-
-/**
- * Executa todas as células
- */
-async function executeAllCells(params, apiKey, baseUrl) {
-  const { notebook_id, model = 'openrouter/auto' } = params;
-
-  if (!notebook_id) {
-    return { error: 'notebook_id é obrigatório para action: "execute_all"' };
-  }
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/notebooks/${notebook_id}/execute-all`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ model }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao executar todas as células: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    notebook_id,
-    results: data.results || [],
-    execution_time: data.total_execution_time,
-    message: `Todas as células do notebook ${notebook_id} foram executadas`,
-  };
-}
-
-/**
- * Executa query de IA
- */
-async function runQuery(params, apiKey, baseUrl) {
-  const { notebook_id, query, context = [], model = 'openrouter/auto', temperature = 0.7, max_tokens = 1000 } = params;
-
-  if (!query) {
-    return { error: 'query é obrigatório para action: "run_query"' };
-  }
-
-  const payload = {
-    query,
-    context,
-    model,
-    temperature,
-    max_tokens,
-  };
-
-  if (notebook_id) {
-    payload.notebook_id = notebook_id;
-  }
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/query`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao executar query: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    query,
-    response: data.response,
-    notebook_id: data.notebook_id,
-    execution_time: data.execution_time,
-    model: data.model,
-    usage: data.usage,
-  };
-}
-
-/**
- * Instala Open Notebook localmente
- */
-async function installOpenNotebook(params) {
-  const installPath = params.install_path || join(process.cwd(), 'external/open-notebook');
-
-  // Verificar se já está instalado
-  if (existsSync(join(installPath, 'package.json'))) {
-    return {
-      success: true,
-      message: 'Open Notebook já está instalado!',
-      path: installPath,
-      next_steps: [
-        '1. Inicie o servidor: action: "start"',
-        '2. Acesse http://localhost:8000',
-        '3. Use action: "create" para criar um notebook',
-      ],
-    };
-  }
-
-  // Criar diretório
-  if (!existsSync(installPath)) {
-    mkdirSync(installPath, { recursive: true });
-  }
-
-  // Clonar repositório
-  const cloneResult = await execAsync('git clone https://github.com/lfnovo/open-notebook.git .', {
-    cwd: installPath,
-    encoding: 'utf8',
-  });
-
-  if (cloneResult.stderr && !cloneResult.stderr.includes('already exists')) {
-    throw new Error(`Falha ao clonar repositório: ${cloneResult.stderr}`);
-  }
-
-  // Instalar dependências
-  const installResult = await execAsync('npm install', {
-    cwd: installPath,
-    encoding: 'utf8',
-  });
-
-  if (installResult.stderr && !installResult.stderr.includes('added')) {
-    console.warn('Aviso durante instalação:', installResult.stderr);
-  }
-
-  return {
-    success: true,
-    message: 'Open Notebook instalado com sucesso!',
-    path: installPath,
-    next_steps: [
-      '1. Configure .env no diretório do projeto',
-      '2. Inicie o servidor: action: "start" ou npm run dev',
-      '3. Acesse http://localhost:8000',
-    ],
-  };
-}
-
-/**
- * Inicia Open Notebook
- */
-async function startOpenNotebook(params) {
-  const installPath = params.install_path || join(process.cwd(), 'external/open-notebook');
-  const port = params.port || 8000;
-
-  if (!existsSync(join(installPath, 'package.json'))) {
-    return {
-      error: 'Open Notebook não está instalado. Use action: "install" primeiro.',
-      path: installPath,
-    };
-  }
-
-  // Verificar se já está rodando
-  try {
-    const status = await checkOpenNotebookStatus(`http://localhost:${port}`);
-    if (status.success && status.running) {
+  // Import/Export
+  switch (action) {
+    case 'import_notion':
       return {
-        success: true,
-        message: 'Open Notebook já está rodando!',
-        url: `http://localhost:${port}`,
-        port,
+        ...defaultResponse,
+        message: 'Importacao do Notion iniciada!',
+        import_id: data.import_id,
+        status: data.status,
       };
-    }
-  } catch (err) {
-    // Ignorar erro, pode não estar rodando
-  }
-
-  // Iniciar em segundo plano
-  const npmProcess = spawn('npm', ['run', 'dev'], {
-    cwd: installPath,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      PORT: port.toString(),
-    },
-  });
-
-  // Capturar saída para logging
-  npmProcess.stdout.on('data', (data) => {
-    console.log(`[OpenNotebook] ${data.toString()}`);
-  });
-
-  npmProcess.stderr.on('data', (data) => {
-    console.error(`[OpenNotebook Error] ${data.toString()}`);
-  });
-
-  // Aguardar um pouco para verificar se subiu
-  await new Promise(resolve => setTimeout(resolve, 8000));
-
-  // Verificar se está rodando
-  try {
-    const status = await checkOpenNotebookStatus(`http://localhost:${port}`);
-    if (status.success && status.running) {
-      // Salvar PID para poder parar depois
-      global.openNotebookProcess = npmProcess;
-
+    case 'export_markdown':
+    case 'export_pdf':
       return {
-        success: true,
-        message: 'Open Notebook iniciado com sucesso!',
-        url: `http://localhost:${port}`,
-        pid: npmProcess.pid,
-        port,
+        ...defaultResponse,
+        download_url: data.url || data.download_url,
+        message: `Exportacao concluida! Baixe o arquivo em: ${data.url || data.download_url}`,
       };
-    }
-  } catch (err) {
-    npmProcess.kill();
-    throw new Error(`Falha ao iniciar Open Notebook: ${err.message}`);
   }
 
-  npmProcess.kill();
-  throw new Error('Open Notebook não respondeu após iniciar. Verifique os logs.');
-}
-
-/**
- * Para Open Notebook
- */
-async function stopOpenNotebook() {
-  if (global.openNotebookProcess) {
-    global.openNotebookProcess.kill();
-    global.openNotebookProcess = null;
-
-    return {
-      success: true,
-      message: 'Open Notebook parado com sucesso!',
-    };
-  }
-
-  // Tentar matar processo pela porta
-  try {
-    const { stdout } = await execAsync(`lsof -i :8000`, { encoding: 'utf8' });
-    const match = stdout.match(/(\d+)/);
-    if (match) {
-      const pid = match[1];
-      await execAsync(`kill ${pid}`, { encoding: 'utf8' });
+  // Utilities
+  switch (action) {
+    case 'search':
       return {
-        success: true,
-        message: `Processo ${pid} parado!`,
+        ...defaultResponse,
+        results: data.results || data,
+        count: data.count || data.length || 0,
       };
-    }
-  } catch (err) {
-    // Ignorar se não achar processo
-  }
-
-  return {
-    success: true,
-    message: 'Nenhum processo do Open Notebook encontrado para parar.',
-  };
-}
-
-/**
- * Verifica status do Open Notebook
- */
-async function checkOpenNotebookStatus(url) {
-  try {
-    const response = await fetch(`${url}/api/v1/health`, { timeout: 3000 });
-    if (response.ok) {
-      const data = await response.json();
+    case 'get_stats':
       return {
-        success: true,
-        running: true,
-        status: data.status || 'healthy',
-        version: data.version,
-        url,
+        ...defaultResponse,
+        stats: data,
+        message: 'Estatisticas carregadas com sucesso!',
       };
-    }
-  } catch (err) {
-    return {
-      success: false,
-      running: false,
-      error: err.message,
-      url,
-    };
-  }
-}
-
-/**
- * Salva notebook em arquivo
- */
-function saveNotebookToFile(notebook, outputPath) {
-  try {
-    const outputDir = outputPath.replace(/\\[^\\]*$/, '');
-    if (!existsSync(outputDir)) {
-      mkdirSync(outputDir, { recursive: true });
-    }
-
-    writeFileSync(outputPath, JSON.stringify(notebook, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.warn('Não foi possível salvar notebook:', err.message);
-    return false;
+    default:
+      return defaultResponse;
   }
 }

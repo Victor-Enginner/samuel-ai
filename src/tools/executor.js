@@ -52,8 +52,9 @@ async function runWithTimeout(operation, timeoutMs) {
  * @param {string} toolName - Nome da tool
  * @param {Object} args - Argumentos para a tool
  * @param {Array} tools - Lista de tools disponíveis
+ * @param {Object} [extraContext] - Contexto extra repassado à tool (ex: onProgress para mídia)
  */
-export async function executeTool(toolName, args, tools) {
+export async function executeTool(toolName, args, tools, extraContext = {}) {
   const tool = tools.find(t => t.name === toolName);
 
   if (!tool) {
@@ -95,8 +96,8 @@ export async function executeTool(toolName, args, tools) {
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      // Executa com timeout
-      const result = await runWithTimeout(signal => tool.execute(currentArgs, { signal }), timeoutMs);
+      // Executa com timeout (contexto carrega signal + callbacks extras como onProgress)
+      const result = await runWithTimeout(signal => tool.execute(currentArgs, { signal, ...extraContext }), timeoutMs);
 
       // Resultado com { error } é tratado como falha para permitir self-healing
       if (result?.error) {

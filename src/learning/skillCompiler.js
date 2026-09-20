@@ -81,11 +81,17 @@ const DANGER = [
   { re: /\brm\s+-rf\b|\bdel\s+\/[sf]|\brmdir\s+\/s|\brd\s+\/s|\bformat\s+[a-z]:|\bdiskpart\b|\bcipher\s+\/w/i, msg: 'deleção/formatação em massa' },
   { re: /\b(unlink|rm)Sync?\b.*recursive|rmSync\([^)]*recursive\s*:\s*true/i, msg: 'remoção recursiva de pastas' },
   { re: /\bshutdown\b|\bdiskpart\b|\bbcdedit\b|\breg\s+delete\b|\bvssadmin\b/i, msg: 'comando de sistema perigoso' },
-  { re: /\bnpm\s+(i|install)\b|\byarn\s+add\b|\bpnpm\s+add\b/i, msg: 'instalação de pacote externo (proibido)' },
+  // Permitir instalação de pacotes em contexto controlado (agents/)
+  { re: /\bnpm\s+(i|install)\b.*--prefix.*agents/i, msg: 'instalação permitida apenas em agents/' },
+  { re: /\bnpm\s+(i|install)\b(?!.*--prefix.*agents)/i, msg: 'instalação de pacote externo (proibido fora de agents/)' },
+  { re: /\byarn\s+add\b|\bpnpm\s+add\b/i, msg: 'instalação de pacote externo (proibido)' },
   { re: /\brequire\s*\(/, msg: 'uso de require() (use import dinâmico)' },
   { re: /while\s*\(\s*true\s*\)(?![\s\S]{0,200}\bbreak\b)/, msg: 'loop infinito sem break' },
   { re: /\bfetch\b|\bhttps?\.request\b|\baxios\b/i, msg: 'chamada de rede (revise o destino)' },
   { re: /\.env\b|process\.env\.[A-Z_]*KEY|API_KEY|SECRET|TOKEN/i, msg: 'acesso a segredos/credenciais' },
+  // Bloquear accesso a arquivos fora do workspace
+  { re: /\bfs\.(readFile|writeFile|unlink|rm)\s*\([^)]*\/etc\/|\/root\/|\/usr\/|\/bin\/|\/sbin\/|C:\\Windows/i, msg: 'acesso a arquivos de sistema' },
+  { re: /\bchild_process\.(exec|spawn|fork)\s*\([^)]*\/etc\/|\/root\/|\/usr\/|\/bin\/|\/sbin\/|C:\\Windows/i, msg: 'execução em diretórios de sistema' },
 ];
 
 function gateSafety(code) {

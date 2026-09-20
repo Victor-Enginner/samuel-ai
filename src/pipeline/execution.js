@@ -33,13 +33,15 @@ const REFUSAL_FALLBACK = process.env.REFUSAL_FALLBACK !== 'false';
 async function streamConversational(ctx) {
   const { messages, profile, temperature } = ctx.stream;
   const maxTokens = ctx.stream.maxTokens || 4096;
+  // OMNI_ROUTE: streaming herdando o requisito de reasoning definido no planGeneration
+  const streamHints = { profile, sessionId: ctx.sessionId, needReasoning: ctx.stream.needReasoning || undefined };
   const GUARD_CHARS = 70; // segura ~1 frase curta antes de decidir
 
   let buf = '', full = '', flushed = false, refused = false;
 
   for await (const token of callLLMStream({
     messages, maxTokens, temperature, signal: ctx.abortSignal,
-    hints: { profile, sessionId: ctx.sessionId },
+    hints: streamHints,
   })) {
     if (ctx.isCancelled?.()) { console.log('  [execution] stream abortado (barge-in)'); break; }
     if (!flushed) {
@@ -203,7 +205,17 @@ export async function execution(ctx) {
       console.log(`  [execution] → ${toolName}`, toolArgs);
       if (!isParallel) ctx.onUpdate({ message: `Executando: ${toolName}...` });
 
-      const result = await executeTool(toolName, toolArgs, ctx.tools);
+      // Progresso de mídia em tempo real: tools de geração (imagem/vídeo) emitem
+      // eventos que viram WS media_progress → card animado na interface.
+      const mediaContext = {
+        onProgress: (event) => ctx.onUpdate({
+          type: 'media_progress',
+          ...event,
+          sessionId: ctx.sessionId,
+        }),
+      };
+
+      const result = await executeTool(toolName, toolArgs, ctx.tools, mediaContext);
       toolResults.push({ toolName, result, toolCallId: tc.id || `call_${toolName}` });
       ctx.toolsUsed.push(toolName);
       trackEvent('tool_used', { tool: toolName });
@@ -219,7 +231,14 @@ export async function execution(ctx) {
         try { toolArgs = JSON.parse(tc.function?.arguments || '{}'); } catch { toolArgs = {}; }
         toolArgs = injectRuntimeArgs(toolName, toolArgs, ctx);
 
-        const result = await executeTool(toolName, toolArgs, ctx.tools);
+        const mediaContext = {
+          onProgress: (event) => ctx.onUpdate({
+            type: 'media_progress',
+            ...event,
+            sessionId: ctx.sessionId,
+          }),
+        };
+        const result = await executeTool(toolName, toolArgs, ctx.tools, mediaContext);
         return { toolName, result, toolCallId: tc.id || `call_${toolName}` };
       });
 
@@ -258,8 +277,12 @@ export async function execution(ctx) {
   const verify = analyzeExecution(toolResults);
   if (!verify.verified) console.log(`  [criticVerify] ${verify.okCount} ok / ${verify.failedCount} falha(s)`);
 
+  const voiceFriendly = ctx.inputSource === 'voice'
+    ? '\nResposta FALADA em conversa de voz ao vivo: no máximo 2 frases curtas confirmando o resultado. Sem listas.'
+    : '';
+
   const messages = [
-    { role: 'system', content: `Você é ${name}, assistente local rodando no Windows. ${voiceTone}\nNUNCA use markdown, asteriscos ou emojis. Após executar uma tool com sucesso, confirme em 1 frase o que foi feito.${verifyHint(verify)}` },
+    { role: 'system', content: `Você é ${name}, assistente local rodando no Windows. ${voiceTone}\nNUNCA use markdown, asteriscos ou emojis. Após executar uma tool com sucesso, confirme em 1 frase o que foi feito.${voiceFriendly}${verifyHint(verify)}` },
     { role: 'user', content: ctx.userMessage },
     assistantMsg,
     ...toolResults.map((tr) => ({
@@ -272,11 +295,14 @@ export async function execution(ctx) {
   let responseText = '';
 
   // Segunda chamada: só formata resultado das tools → sempre 'simple' (rápido)
-  const execHints = { profile: 'simple', sessionId: ctx.sessionId };
+  // OMNI_ROUTE: declara o requisito de tools para o meta-roteador escolher a chain ideal
+  const execHints = { profile: 'simple', sessionId: ctx.sessionId, needTools: true };
 
+  // Modo voz (sessão duplex): confirmação curta → menos tokens gerados → turno mais rápido
+  const execMaxTokens = ctx.inputSource === 'voice' ? 400 : 2048;
   if (ctx.onStreamToken) {
     try {
-      for await (const token of callLLMStream({ messages, maxTokens: 2048, signal: ctx.abortSignal, hints: execHints })) {
+      for await (const token of callLLMStream({ messages, maxTokens: execMaxTokens, signal: ctx.abortSignal, hints: execHints })) {
         if (ctx.isCancelled?.()) { console.log('  [execution] stream abortado (barge-in)'); break; }
         responseText += token;
         ctx.onStreamToken(token);
@@ -285,11 +311,11 @@ export async function execution(ctx) {
     } catch (streamErr) {
       if (ctx.abortSignal?.aborted) throw streamErr;
       console.warn(`  [execution] streaming falhou, fallback: ${streamErr.message?.slice(0, 60)}`);
-      const r = await callLLM({ messages, maxTokens: 2048, signal: ctx.abortSignal, hints: execHints });
+      const r = await callLLM({ messages, maxTokens: execMaxTokens, signal: ctx.abortSignal, hints: execHints });
       responseText = r.content || 'Tarefa concluída.';
     }
   } else {
-    const r = await callLLM({ messages, maxTokens: 2048, signal: ctx.abortSignal, hints: execHints });
+    const r = await callLLM({ messages, maxTokens: execMaxTokens, signal: ctx.abortSignal, hints: execHints });
     responseText = r.content || 'Tarefa concluída.';
   }
 

@@ -1,0 +1,21 @@
+# Regras de operação autônoma — Samuel AI (workspace: jarvis samuel)
+# Estas instruções valem para qualquer agente de código atuando neste repositório.
+
+1. MODO AUTÔNOMO: execute em loop sem pedir confirmação para ações seguras e
+   reversíveis — ler arquivos, pesquisar código, criar/editar arquivos dentro de
+   `samuel-ai/`, rodar `node --check`, `node --test` e comandos de leitura do git.
+2. NUNCA peça permissão para: rodar testes, validar sintaxe, ler logs ou inspecionar
+   o workspace. Apenas execute e reporte o resultado.
+3. Só PARE e pergunte antes de: deletar arquivos, `git push`, instalar pacotes
+   globais, ou rodar comandos fora de `samuel-ai/` e `data/`.
+4. Após qualquer edição em `src/`, rode `node --check` no arquivo e o teste do
+   sprint correspondente. Só considere a tarefa pronta com testes verdes.
+5. Faça chamadas de ferramenta em lote/paralelo sempre que independentes
+   (leituras, buscas e comandos de inspeção juntos na mesma resposta).
+6. Stack: Node.js 20+ ES Modules puro (`import`/`export`), sem frameworks pesados
+   no backend. Banco SQLite em `samuel-ai/data/samuel.db` via sql.js.
+7. Novos tools nativos: arquivo em `samuel-ai/src/tools/native/*.js` com
+   `export default { name, description, parameters, execute }` — o loader
+   (`src/tools/loader.js`) registra automaticamente, sem config extra.
+8. Fast-paths sem LLM vivem em `samuel-ai/src/pipeline/skillFastPath.js`:
+   regex pura + `_runActions`, resposta <100ms, custo 0 tokens.

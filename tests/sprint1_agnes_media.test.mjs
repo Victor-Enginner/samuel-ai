@@ -111,18 +111,28 @@ const completed = await getAgnesVideo('video_abc', {
 assert.equal(completed.videoUrl, 'https://outputs.example/video.mp4');
 assert.equal(completed.status, 'completed');
 
+// Cascata free (2026-09-18): sem Pollinations. Sem motor configurado (nem
+// FreeLLMAPI nem Cloudflare), 'alternativo' devolve erro com orientação clara.
 const fallback = await gerarImagem.execute({ descricao: 'Um robô azul', provedor: 'alternativo' });
-assert.equal(fallback.provider, 'pollinations');
-assert.match(fallback.imageUrl, /^https:\/\/image\.pollinations\.ai\//);
+assert.equal(fallback.error, true);
+assert.match(fallback.message, /Nenhum motor de imagem disponível/i);
 assert.equal(validateToolArgs(gerarImagem, { descricao: 'teste', qualidade: '2K' }).ok, true);
 assert.equal(validateToolArgs(gerarVideo, { acao: 'criar', duracao: 7 }).ok, false);
 assert.equal(getToolRisk('gerar_imagem', {}), 'sensitive');
 assert.equal(getToolRisk('gerar_video', {}), 'sensitive');
 assert.ok(getMode('canal_dark').allowedTools.includes('gerar_video'));
 
-const disabledVideo = await gerarVideo.execute({ acao: 'criar', descricao: 'teste' });
-assert.equal(disabledVideo.error, true);
-assert.match(disabledVideo.message, /não está ativada|chave/i);
+// Nota: a tool gerar_video lê o .env REAL (npm test carrega --env-file=.env).
+// Com Agnes configurada, chamar execute criaria um job REAL na conta do usuário
+// (ou consumiria cota/429). Teste de unidade NUNCA deve tocar a API real —
+// por isso só exercitamos o caminho 'desabilitada' quando ela está de fato off.
+if (process.env.AGNES_ENABLED === 'true' && process.env.AGNES_API_KEY) {
+  console.log('skip: Agnes real configurada — sem chamada de API em teste de unidade');
+} else {
+  const disabledVideo = await gerarVideo.execute({ acao: 'criar', descricao: 'teste' });
+  assert.equal(disabledVideo.error, true);
+  assert.match(disabledVideo.message, /não está ativada|chave|motor/i);
+}
 
 let attempts = 0;
 const onceOnlyTool = {

@@ -57,6 +57,28 @@ async function fireSchedule(sched, payload) {
 
   console.log(`[reminders] disparando "${sched.label}" (tipo=${type})`);
 
+  // 0. Ação de TOOL agendada — executa a ferramenta associada ao lembrete
+  //    (ex.: rotina diária do canal dark). Tolerante a falhas: o lembrete
+  //    continua disparando mesmo se a tool falhar.
+  if (payload.actionTool) {
+    try {
+      const { executeTool } = await import('../tools/executor.js');
+      console.log(`[reminders] executando tool agendada: ${payload.actionTool}`, payload.actionArgs || {});
+      const result = await executeTool(payload.actionTool, payload.actionArgs || {});
+      if (result?.error) {
+        console.warn(`[reminders] tool agendada "${payload.actionTool}" falhou: ${result.error}`);
+      } else {
+        // Resultado da tool vira a mensagem do lembrete (se a tool não definiu uma)
+        const toolMsg = result.message || result.summary;
+        if (toolMsg && !payload.message) {
+          payload.message = String(toolMsg).slice(0, 300);
+        }
+      }
+    } catch (err) {
+      console.warn(`[reminders] erro ao executar tool agendada: ${err.message}`);
+    }
+  }
+
   // 1. Notificação nativa do Windows
   if (type === 'notify' || type === 'all') {
     sendWindowsNotification('Samuel AI — Lembrete', message);

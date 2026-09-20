@@ -113,7 +113,8 @@ export async function queryRewrite(ctx) {
   try {
     const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
     const signal = ctx.abortSignal ? AbortSignal.any([ctx.abortSignal, timeoutSignal]) : timeoutSignal;
-    const raw = await callLLMText(prompt, '', 80, { profile: 'fast', signal, sessionId: ctx.sessionId });
+    // Salto 3: rewrite é utilitário → nano (1.5B local, <1s, sem acordar 7B/nuvem)
+    const raw = await callLLMText(prompt, '', 80, { profile: 'nano', signal, sessionId: ctx.sessionId });
 
     const rewritten = sanitizeRewrite(raw, ctx.userMessage);
     if (!rewritten) return {};

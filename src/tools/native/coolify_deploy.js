@@ -1,53 +1,53 @@
 /**
  * Tool: coolify_deploy
- * Deploy de aplicações usando Coolify
+ * Deploy de aplicacoes usando Coolify
  * 
- * Coolify é uma plataforma PaaS auto-hospedada (alternativa ao Heroku/Vercel)
+ * Coolify e uma plataforma PaaS auto-hospedada (alternativa ao Heroku/Vercel)
  * Site: https://coolify.io
  * GitHub: https://github.com/coollabsio/coolify
  * 
  * Requisitos:
  * - Coolify deve estar rodando e configurado
  * - Configure COOLIFY_URL no .env (ex: http://localhost:3000)
- * - Configure COOLIFY_API_KEY para autenticação
+ * - Configure COOLIFY_API_KEY para autenticacao
  */
 
 import fetch from 'node-fetch';
 
 export default {
   name: 'coolify_deploy',
-  description: 'Implanta aplicações, sites ou serviços usando Coolify. Permite deploy de repositórios Git, Docker images e mais.',
+  description: 'Implanta aplicacoes, sites ou servicos usando Coolify. Permite deploy de repositorios Git, Docker images e mais.',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        description: 'Ação a ser executada',
+        description: 'Acao a ser executada',
         enum: [
-          'deploy',           // Deploy de uma aplicação
-          'redeploy',         // Redeploy de uma aplicação existente
-          'delete',           // Remover uma aplicação
-          'list',             // Listar aplicações
-          'status',           // Verificar status de uma aplicação
-          'logs',             // Obter logs de uma aplicação
+          'deploy',           // Deploy de uma aplicacao
+          'redeploy',         // Redeploy de uma aplicacao existente
+          'delete',           // Remover uma aplicacao
+          'list',             // Listar aplicacoes
+          'status',           // Verificar status de uma aplicacao
+          'logs',             // Obter logs de uma aplicacao
         ],
         required: true,
       },
       application_id: {
         type: 'string',
-        description: 'ID da aplicação no Coolify',
+        description: 'ID da aplicacao no Coolify',
       },
       application_name: {
         type: 'string',
-        description: 'Nome da aplicação (para listar/status)',
+        description: 'Nome da aplicacao (para listar/status)',
       },
       repository_url: {
         type: 'string',
-        description: 'URL do repositório Git para deploy',
+        description: 'URL do repositorio Git para deploy',
       },
       branch: {
         type: 'string',
-        description: 'Branch do repositório para deploy',
+        description: 'Branch do repositorio para deploy',
         default: 'main',
       },
       buildpack: {
@@ -60,17 +60,17 @@ export default {
       },
       environment: {
         type: 'object',
-        description: 'Variáveis de ambiente para a aplicação',
+        description: 'Variaveis de ambiente para a aplicacao',
         additionalProperties: { type: 'string' },
       },
       force_build: {
         type: 'boolean',
-        description: 'Forçar rebuild independentemente de mudanças',
+        description: 'Forcar rebuild independentemente de mudancas',
         default: false,
       },
       tail: {
         type: 'number',
-        description: 'Número de linhas de log para recuperar (para action=logs)',
+        description: 'Numero de linhas de log para recuperar (para action=logs)',
         default: 100,
       },
     },
@@ -94,10 +94,8 @@ export default {
 
     if (!apiKey) {
       return {
-        error: 'COOLIFY_API_KEY não configurado no .env. Configure sua chave API do Coolify.',
-        instructions: '1. Obtenha sua chave no painel do Coolify
-2. Adicione ao .env: COOLIFY_API_KEY=sua_chave_aqui
-3. Configure COOLIFY_URL se não for localhost',
+        error: 'COOLIFY_API_KEY nao configurado no .env. Configure sua chave API do Coolify.',
+        instructions: '1. Obtenha sua chave no painel do Coolify\n2. Adicione ao .env: COOLIFY_API_KEY=sua_chave_aqui\n3. Configure COOLIFY_URL se nao for localhost',
       };
     }
 
@@ -152,8 +150,8 @@ export default {
             return { error: 'Informe application_id ou application_name para verificar status.' };
           }
           
-          const appId = application_id || application_name;
-          apiUrl = `${coolifyUrl}/api/v1/applications/${appId}/status`;
+          const appIdStatus = application_id || application_name;
+          apiUrl = `${coolifyUrl}/api/v1/applications/${appIdStatus}/status`;
           method = 'GET';
           break;
 
@@ -162,13 +160,13 @@ export default {
             return { error: 'Informe application_id ou application_name para obter logs.' };
           }
           
-          const appId = application_id || application_name;
-          apiUrl = `${coolifyUrl}/api/v1/applications/${appId}/logs?tail=${tail}`;
+          const appIdLogs = application_id || application_name;
+          apiUrl = `${coolifyUrl}/api/v1/applications/${appIdLogs}/logs?tail=${tail}`;
           method = 'GET';
           break;
 
         default:
-          return { error: `Ação desconhecida: ${action}` };
+          return { error: `Acao desconhecida: ${action}` };
       }
 
       const headers = {
@@ -202,7 +200,7 @@ export default {
 
       const data = await response.json();
 
-      // Formatar resposta com base na ação
+      // Formatar resposta com base na acao
       switch (action) {
         case 'deploy':
           return {
@@ -211,7 +209,7 @@ export default {
             application_name: data.name,
             status: data.status,
             url: data.url,
-            message: `Aplicação implantada com sucesso! URL: ${data.url}`,
+            message: `Aplicacao implantada com sucesso! URL: ${data.url}`,
           };
 
         case 'redeploy':
@@ -226,7 +224,7 @@ export default {
           return {
             success: true,
             application_id,
-            message: 'Aplicação removida com sucesso.',
+            message: 'Aplicacao removida com sucesso.',
           };
 
         case 'list':
@@ -262,7 +260,7 @@ export default {
 
     } catch (err) {
       return {
-        error: `Não foi possível executar ação no Coolify: ${err.message}`,
+        error: `Nao foi possivel executar acao no Coolify: ${err.message}`,
         action,
         url: process.env.COOLIFY_URL,
       };

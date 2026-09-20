@@ -2,13 +2,17 @@
  * Tool: file_io
  * Operações completas em arquivos e pastas do usuário.
  * Ações: read, write, append, list, delete, copy, move, search, info
+ *
+ * Salto 1 (Auditoria 2026-09-16): jail de workspace — caminhos absolutos fora
+ * das raízes permitidas (perfil do usuário, diretório do projeto e raízes extras
+ * via SAMUEL_FS_EXTRA_ROOTS) são rejeitados antes de qualquer I/O.
  */
 
 import {
   readFileSync, writeFileSync, appendFileSync, readdirSync,
   existsSync, unlinkSync, copyFileSync, renameSync, statSync, mkdirSync,
 } from 'fs';
-import { join, basename, extname, dirname as pathDirname } from 'path';
+import { join, basename, extname, dirname as pathDirname, resolve, isAbsolute } from 'path';
 import os from 'os';
 
 const HOME = os.homedir();
@@ -29,6 +33,43 @@ const FOLDER_ALIASES = {
   'videos':           join(HOME, 'Videos'),
 };
 
+// ─── Salto 1 (Auditoria 2026-09-16): Jail de workspace ────────────────────────
+// Antes: safePath() aceitava QUALQUER caminho absoluto (C:\Windows\... passava).
+// Agora: caminhos absolutos fora das raízes permitidas são rejeitados.
+// Env vars: SAMUEL_FS_EXTRA_ROOTS="D:\Projetos;E:\dados" (separador ';')
+//           SAMUEL_FS_JAIL=false desliga o jail (não recomendado).
+const EXTRA_ROOTS = String(process.env.SAMUEL_FS_EXTRA_ROOTS || '')
+  .split(';')
+  .map(s => s.trim())
+  .filter(Boolean)
+  .map(s => resolve(s).toLowerCase());
+
+const JAIL_ROOTS = [
+  resolve(HOME).toLowerCase(),
+  resolve(process.cwd()).toLowerCase(),
+  ...EXTRA_ROOTS,
+];
+
+/**
+ * Valida que o path resolvido está dentro de uma raiz permitida.
+ * Resolve paths simbólicos (`..`) ANTES de comparar — evita bypass por traversal.
+ * Retorna { ok, resolved } ou { ok: false, reason }.
+ */
+export function checkPathJail(rawPath) {
+  const resolved = resolve(rawPath);
+  if (String(process.env.SAMUEL_FS_JAIL) === 'false') return { ok: true, resolved };
+  const lower = resolved.toLowerCase();
+  for (const root of JAIL_ROOTS) {
+    if (lower === root || lower.startsWith(root + '\\') || lower.startsWith(root + '/')) {
+      return { ok: true, resolved };
+    }
+  }
+  return {
+    ok: false,
+    reason: `Caminho fora da área permitida: ${resolved}. Raízes permitidas: perfil do usuário, diretório do projeto${EXTRA_ROOTS.length ? ' e ' + EXTRA_ROOTS.join(', ') : ''}.`,
+  };
+}
+
 function safePath(filePath) {
   if (!filePath) return join(HOME, 'Desktop');
   const lower = filePath.toLowerCase().trim();
@@ -38,6 +79,28 @@ function safePath(filePath) {
     return join(HOME, 'Desktop', filePath);
   }
   return filePath;
+}
+
+/**
+ * safePath + jail: alias/resolução e então validação de fronteira.
+ * Retorna o path resolvido ou um objeto { jailError }.
+ */
+function guardedPath(filePath) {
+  const p = safePath(filePath);
+  const check = checkPathJail(isAbsolute(p) ? p : resolve(p));
+  if (!check.ok) return { jailError: check.reason };
+  return { path: check.resolved };
+}
+
+/**
+ * Resolve como o file_io faria (alias + Desktop p/ nome simples) e valida o jail.
+ * Retorna { ok, path } ou { ok:false, error }.
+ */
+export function jailResolve(filePath) {
+  if (!filePath) return { ok: true, path: join(HOME, 'Desktop') };
+  const g = guardedPath(filePath);
+  if (g.jailError) return { ok: false, path: String(filePath), error: g.jailError };
+  return { ok: true, path: g.path };
 }
 
 function formatSize(bytes) {
@@ -66,6 +129,12 @@ export default {
   },
 
   async execute({ action, path: filePath, dest, content, query }) {
+    // Valida TODOS os paths de uma vez, antes de qualquer I/O (Salto 1)
+    const requested = [filePath, dest].filter(Boolean);
+    const guards = requested.map(guardedPath);
+    const jailFail = guards.find(g => g.jailError);
+    if (jailFail) return { error: jailFail.jailError, jailBlocked: true };
+
     switch (action) {
 
       case 'read': {
@@ -100,7 +169,7 @@ export default {
       }
 
       case 'list': {
-        const p = safePath(filePath || HOME + '\\Desktop');
+        const p = safePath(filePath || join(HOME, 'Desktop'));
         if (!existsSync(p)) return { error: `Pasta não encontrada: ${p}` };
         try {
           const entries = readdirSync(p, { withFileTypes: true }).slice(0, 100);

@@ -45,7 +45,8 @@ export async function generateSessionTitle(sessionId, firstMessage) {
     if (existing?.title) return; // já tem título
 
     const prompt = TITLE_PROMPT.replace('{message}', firstMessage.slice(0, 200));
-    const raw    = await callLLMText(prompt, '', 64, { profile: 'simple' });
+    // Salto 3: extração de fato é tarefa utilitária → nano (1.5B local)
+    const raw    = await callLLMText(prompt, '', 64, { profile: 'nano' });
     const title  = raw.trim().replace(/^["']|["']$/g, '').slice(0, 60);
     if (title.length > 2) sessionMeta.setTitle(sessionId, title);
   } catch { /* silencioso */ }
@@ -75,7 +76,8 @@ export function triggerReflection(userMessage, assistantMessage, sessionId) {
         .replace('{userMessage}', userMessage.slice(0, 800))
         .replace('{assistantMessage}', assistantMessage.slice(0, 800));
 
-      const raw = await callLLMText(prompt, '', 512, { profile: 'simple' });
+      // Salto 3: reflexão leve → nano
+      const raw = await callLLMText(prompt, '', 512, { profile: 'nano' });
 
       // Extrai JSON da resposta (tolerante a markdown ```json ... ```)
       const match = raw.match(/\[[\s\S]*\]/);

@@ -1,14 +1,14 @@
 /**
  * Tool: coderabbit_review
- * Envia código para revisão automática pelo CodeRabbit
+ * Envia codigo para revisao automatica pelo CodeRabbit
  * 
- * CodeRabbit é uma plataforma de revisão de código automatizada com IA
+ * CodeRabbit e uma plataforma de revisao de codigo automatizada com IA
  * Site: https://coderabbit.ai
  * GitHub: https://github.com/coderabbitai
  * 
  * Requisitos:
  * - Configure CODE_RABBIT_API_KEY no .env
- * - O repositório deve estar no GitHub com o CodeRabbit instalado
+ * - O repositorio deve estar no GitHub com o CodeRabbit instalado
  */
 
 import { exec } from 'child_process';
@@ -18,7 +18,7 @@ import fetch from 'node-fetch';
 const execAsync = promisify(exec);
 
 /**
- * Obtém o diretório do repositório Git atual
+ * Obtem o diretorio do repositorio Git atual
  */
 async function getGitRepoPath() {
   try {
@@ -33,7 +33,7 @@ async function getGitRepoPath() {
 }
 
 /**
- * Obtém o nome do branch atual
+ * Obtem o nome do branch atual
  */
 async function getGitBranch() {
   try {
@@ -48,7 +48,7 @@ async function getGitBranch() {
 }
 
 /**
- * Obtém a URL remota do repositório
+ * Obtem a URL remota do repositorio
  */
 async function getGitRemoteUrl() {
   try {
@@ -64,13 +64,13 @@ async function getGitRemoteUrl() {
 
 export default {
   name: 'coderabbit_review',
-  description: 'Solicita uma revisão de código automática pelo CodeRabbit. Pode revisar arquivos específicos, commits ou pull requests.',
+  description: 'Solicita uma revisao de codigo automatica pelo CodeRabbit. Pode revisar arquivos especificos, commits ou pull requests.',
   parameters: {
     type: 'object',
     properties: {
       file_path: {
         type: 'string',
-        description: 'Caminho do arquivo a ser revisado (opcional, se não for fornecido, revisa o diretório atual)',
+        description: 'Caminho do arquivo a ser revisado (opcional, se nao for fornecido, revisa o diretorio atual)',
       },
       commit_hash: {
         type: 'string',
@@ -78,7 +78,7 @@ export default {
       },
       pr_number: {
         type: 'number',
-        description: 'Número do Pull Request a ser revisado',
+        description: 'Numero do Pull Request a ser revisado',
       },
       message: {
         type: 'string',
@@ -86,7 +86,7 @@ export default {
       },
       focus: {
         type: 'string',
-        description: 'Área de foco para a revisão (ex: "segurança", "desempenho", "estilo")',
+        description: 'Area de foco para a revisao (ex: "seguranca", "desempenho", "estilo")',
         enum: ['seguranca', 'desempenho', 'estilo', 'boas-praticas', 'documentacao', 'testes', 'todos'],
       },
     },
@@ -98,9 +98,8 @@ export default {
     
     if (!apiKey) {
       return {
-        error: 'CODE_RABBIT_API_KEY não configurado no .env. Configure sua chave API do CodeRabbit.',
-        instructions: '1. Obtenha sua chave em https://coderabbit.ai/settings/api
-2. Adicione ao .env: CODE_RABBIT_API_KEY=sua_chave_aqui'
+        error: 'CODE_RABBIT_API_KEY nao configurado no .env. Configure sua chave API do CodeRabbit.',
+        instructions: '1. Obtenha sua chave em https://coderabbit.ai/settings/api\n2. Adicione ao .env: CODE_RABBIT_API_KEY=sua_chave_aqui'
       };
     }
 
@@ -120,7 +119,7 @@ export default {
 
       if (!repoFullName) {
         return {
-          error: 'Não foi possível identificar o repositório GitHub. Verifique se está em um repositório Git válido.',
+          error: 'Nao foi possivel identificar o repositorio GitHub. Verifique se esta em um repositorio Git valido.',
         };
       }
 
@@ -185,7 +184,7 @@ export default {
 
       return {
         success: true,
-        message: `Revisão de código solicitada com sucesso!`,
+        message: 'Revisao de codigo solicitada com sucesso!',
         review_id: data.id,
         url: data.url || `https://coderabbit.ai/${repoFullName}/reviews/${data.id}`,
         status: data.status,
@@ -194,7 +193,7 @@ export default {
 
     } catch (err) {
       return {
-        error: `Não foi possível solicitar revisão do CodeRabbit: ${err.message}`,
+        error: `Nao foi possivel solicitar revisao do CodeRabbit: ${err.message}`,
         stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
       };
     }

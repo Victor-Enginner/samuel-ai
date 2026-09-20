@@ -106,6 +106,30 @@ export function validateEnv() {
   if (/^true$/i.test(process.env.AGNES_ENABLED || '') && !process.env.AGNES_API_KEY)
     w('AGNES_ENABLED=true, mas AGNES_API_KEY está vazia. Imagem usará o fallback e vídeo não poderá ser criado.');
 
+  // ── Integrações Frankenstein (airllm / FCC / FreeLLMAPI) ─────────────────
+  if (process.env.AIRLLM_ENABLED && !/^(true|false)$/i.test(process.env.AIRLLM_ENABLED.trim()))
+    w('AIRLLM_ENABLED deve ser "true" ou "false".');
+  if (/^true$/i.test(process.env.AIRLLM_ENABLED || '')) {
+    try { new URL(process.env.AIRLLM_URL || 'http://127.0.0.1:7020/v1'); }
+    catch { w('AIRLLM_URL não é uma URL válida.'); }
+    if (Number(process.env.AIRLLM_TIMEOUT_MS) < 30000)
+      w('AIRLLM_TIMEOUT_MS muito baixo — modelos 70B em CPU levam minutos. Use >= 300000.');
+  }
+
+  if (process.env.FCC_ENABLED && !/^(true|false)$/i.test(process.env.FCC_ENABLED.trim()))
+    w('FCC_ENABLED deve ser "true" ou "false".');
+  if (/^true$/i.test(process.env.FCC_ENABLED || '')) {
+    try { new URL(process.env.FCC_BASE_URL || 'http://127.0.0.1:8317'); }
+    catch { w('FCC_BASE_URL não é uma URL válida.'); }
+  }
+
+  if (process.env.FREELLMAPI_URL) {
+    try {
+      const u = new URL(process.env.FREELLMAPI_URL);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') w('FREELLMAPI_URL deve ser http(s).');
+    } catch { w('FREELLMAPI_URL não é uma URL válida.'); }
+  }
+
   if (process.env.SAMUEL_ALLOW_LAN === 'true') {
     const host = String(process.env.SAMUEL_BIND_HOST || '').trim();
     if (!host || ['127.0.0.1', 'localhost', '::1'].includes(host))

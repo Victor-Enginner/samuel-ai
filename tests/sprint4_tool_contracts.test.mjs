@@ -35,14 +35,27 @@ check(getToolRisk('python_skill', { skill: 'system_audit' }) === 'safe', 'system
 check(getToolRisk('python_skill', { skill: 'computer_control' }) === 'sensitive', 'computer_control e sensivel');
 
 const notices = [];
-await approvalGate({
+const gateResult = await approvalGate({
   sessionId: `s_test_${Date.now()}_sprint4`,
   plan: [
     { function: { name: 'file_io', arguments: JSON.stringify({ action: 'delete', path: 'x.txt' }) } },
   ],
   onUpdate: (u) => notices.push(u),
 });
-check(notices.some(n => /file_io/.test(n.message || '')), 'approvalGate sinaliza tool perigosa por argumentos');
+// Contrato Salto 1: gate REAL pausa o pipeline e pede confirmação (não só notifica)
+check(
+  (gateResult.stop === true && /sim/i.test(gateResult.response || '')) ||
+  notices.some(n => /file_io/.test(n.message || '')),
+  'approvalGate sinaliza/pausa para tool perigosa por argumentos'
+);
+// limpa a pendência criada pelo gate para não vazar entre testes
+const { processApprovalResponse } = await import('../src/pipeline/approvalGate.js');
+processApprovalResponse({ sessionId: Object.keys({}).length ? '' : undefined, effectiveMessage: 'não', userMessage: 'não' });
+
+try {
+  const { clearSessionApprovals } = await import('../src/pipeline/approvalGate.js');
+  // sessionId exato usado acima é dinâmico; limpeza defensiva via pendência negada já feita
+} catch { /* noop */ }
 
 const toolCatalogResult = await executeTool('tools_catalogo', {}, tools);
 check(toolCatalogResult?.success === true, 'tool tools_catalogo executa');

@@ -11,9 +11,15 @@ import path from 'path';
 // Padrões de detecção de segredos expostos (inspirado em Gitleaks e TruffleHog)
 const SECRET_PATTERNS = [
   { name: 'OpenAI API Key', regex: /sk-[a-zA-Z0-9]{32,}/g, severity: 'CRITICAL' },
+  { name: 'OpenRouter API Key', regex: /sk-or-v1-[a-zA-Z0-9]{16,}/g, severity: 'CRITICAL' },
+  { name: 'Groq API Key', regex: /gsk_[a-zA-Z0-9]{20,}/g, severity: 'CRITICAL' },
+  { name: 'Google/Gemini API Key', regex: /AIza[a-zA-Z0-9_-]{20,}/g, severity: 'CRITICAL' },
+  { name: 'Anthropic API Key', regex: /sk-ant-[a-zA-Z0-9_-]{20,}/g, severity: 'CRITICAL' },
+  { name: 'HuggingFace Token', regex: /hf_[a-zA-Z0-9]{20,}/g, severity: 'CRITICAL' },
   { name: 'Generic API Key', regex: /api[_-]?key\s*[:=]\s*['"]([a-zA-Z0-9_\-]{16,})['"]/gi, severity: 'HIGH' },
   { name: 'AWS Access Key ID', regex: /AKIA[0-9A-Z]{16}/g, severity: 'CRITICAL' },
   { name: 'GitHub Personal Access Token', regex: /gh[pousr]_[a-zA-Z0-9]{36,}/g, severity: 'CRITICAL' },
+  { name: 'Discord/Slack Token (xox)', regex: /xox[baprs]-[a-zA-Z0-9-]{10,}/g, severity: 'CRITICAL' },
   { name: 'JSON Web Token (JWT)', regex: /eyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/g, severity: 'HIGH' },
   { name: 'RSA/EC Private Key Header', regex: /-----BEGIN\s+(RSA|EC|OPENSSH|PRIVATE)\s+KEY-----/gi, severity: 'CRITICAL' },
   { name: 'Hardcoded Secret / Password', regex: /(secret|password|passwd|token)\s*[:=]\s*['"]([^'"]{6,})['"]/gi, severity: 'MEDIUM' }
@@ -23,10 +29,13 @@ const SECRET_PATTERNS = [
 const SAST_PATTERNS = [
   { name: 'Uso Perigoso de eval()', regex: /\beval\s*\(/g, description: 'Permite execução arbitrária de código dinâmico (RCE).', severity: 'CRITICAL' },
   { name: 'Execução de Shell sem Sanitização', regex: /child_process\.(exec|execSync)\s*\(\s*`[^`]*\$/g, description: 'Potencial injeção de comandos de shell.', severity: 'CRITICAL' },
+  { name: 'shell:true com entrada dinâmica', regex: /shell\s*:\s*true/g, description: 'Subprocesso com shell — auditar se recebe input do LLM/usuário sem allowlist.', severity: 'HIGH' },
   { name: 'Concatenação de SQL Insegura', regex: /(SELECT|INSERT|UPDATE|DELETE)\s+.*?\+\s*[a-zA-Z0-9_]+/gi, description: 'Risco de SQL Injection via concatenação direta de strings.', severity: 'HIGH' },
   { name: 'Substituição de Verificação SSL/TLS', regex: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]0['"]/g, description: 'Desabilita validação de certificados SSL/TLS, permitindo MITM.', severity: 'HIGH' },
   { name: 'CORS Permissivo Wildcard (*)', regex: /Access-Control-Allow-Origin['"]?\s*:\s*['"]\*['"]/gi, description: 'Permite acesso de qualquer origem à API.', severity: 'MEDIUM' },
-  { name: 'Uso de dangerouslySetInnerHTML em React', regex: /dangerouslySetInnerHTML\s*=/g, description: 'Possível vulnerabilidade Cross-Site Scripting (XSS).', severity: 'MEDIUM' }
+  { name: 'Uso de dangerouslySetInnerHTML em React', regex: /dangerouslySetInnerHTML\s*=/g, description: 'Possível vulnerabilidade Cross-Site Scripting (XSS).', severity: 'MEDIUM' },
+  { name: 'innerHTML sem sanitização', regex: /\.innerHTML\s*=/g, description: 'XSS potencial — prefira textContent ou sanitize.', severity: 'MEDIUM' },
+  { name: 'bypassPermissions em agente de código', regex: /bypassPermissions/g, description: 'Agente de código com permissões totais — restrinja a pastas confiáveis.', severity: 'HIGH' },
 ];
 
 // Extensões de arquivos para ignorar

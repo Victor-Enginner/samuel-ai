@@ -2,27 +2,27 @@
  * Tool: twenty_crm
  * Gerenciamento de CRM com Twenty
  * 
- * Twenty é um CRM open-source (alternativa ao Salesforce)
+ * Twenty e um CRM open-source (alternativa ao Salesforce)
  * Site: https://twenty.com
  * GitHub: https://github.com/twentyhq/twenty
  * 
  * Requisitos:
  * - Twenty deve estar rodando e configurado
  * - Configure TWENTY_URL no .env (ex: http://localhost:3000)
- * - Configure TWENTY_API_KEY para autenticação
+ * - Configure TWENTY_API_KEY para autenticacao
  */
 
 import fetch from 'node-fetch';
 
 export default {
   name: 'twenty_crm',
-  description: 'Gerencia contatos, empresas, negociações e tarefas no CRM Twenty. Alternativa open-source ao Salesforce.',
+  description: 'Gerencia contatos, empresas, negociacoes e tarefas no CRM Twenty. Alternativa open-source ao Salesforce.',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        description: 'Ação a ser executada',
+        description: 'Acao a ser executada',
         enum: [
           'create_contact',        // Criar um novo contato
           'update_contact',        // Atualizar um contato
@@ -30,9 +30,9 @@ export default {
           'create_company',        // Criar uma nova empresa
           'update_company',        // Atualizar uma empresa
           'search_companies',      // Buscar empresas
-          'create_deal',           // Criar uma nova negociação (deal)
-          'update_deal',           // Atualizar uma negociação
-          'search_deals',          // Buscar negociações
+          'create_deal',           // Criar uma nova negociacao (deal)
+          'update_deal',           // Atualizar uma negociacao
+          'search_deals',          // Buscar negociacoes
           'create_task',           // Criar uma nova tarefa
           'update_task',           // Atualizar uma tarefa
           'search_tasks',          // Buscar tarefas
@@ -40,7 +40,7 @@ export default {
         ],
         required: true,
       },
-      // Parâmetros para contatos
+      // Parametros para contatos
       first_name: {
         type: 'string',
         description: 'Primeiro nome (para create/update contact)',
@@ -66,48 +66,48 @@ export default {
         description: 'ID do contato (para update/search)',
       },
       
-      // Parâmetros para empresas
+      // Parametros para empresas
       company_name: {
         type: 'string',
         description: 'Nome da empresa',
       },
       company_domain: {
         type: 'string',
-        description: 'Domínio da empresa',
+        description: 'Dominio da empresa',
       },
       
-      // Parâmetros para negociações (deals)
+      // Parametros para negociacoes (deals)
       deal_name: {
         type: 'string',
-        description: 'Nome da negociação',
+        description: 'Nome da negociacao',
       },
       deal_amount: {
         type: 'number',
-        description: 'Valor da negociação',
+        description: 'Valor da negociacao',
       },
       deal_currency: {
         type: 'string',
-        description: 'Moeda da negociação (USD, BRL, EUR, etc.)',
+        description: 'Moeda da negociacao (USD, BRL, EUR, etc.)',
         default: 'USD',
       },
       deal_stage: {
         type: 'string',
-        description: 'Estágio da negociação',
+        description: 'Estagio da negociacao',
         enum: ['lead', 'qualified', 'proposal', 'negotiation', 'closed_won', 'closed_lost'],
       },
       deal_id: {
         type: 'string',
-        description: 'ID da negociação (para update)',
+        description: 'ID da negociacao (para update)',
       },
       
-      // Parâmetros para tarefas
+      // Parametros para tarefas
       task_title: {
         type: 'string',
-        description: 'Título da tarefa',
+        description: 'Titulo da tarefa',
       },
       task_description: {
         type: 'string',
-        description: 'Descrição da tarefa',
+        description: 'Descricao da tarefa',
       },
       task_due_date: {
         type: 'string',
@@ -123,7 +123,7 @@ export default {
         description: 'ID da tarefa (para update)',
       },
       
-      // Parâmetros de busca
+      // Parametros de busca
       query: {
         type: 'string',
         description: 'Termo de busca',
@@ -144,10 +144,8 @@ export default {
 
     if (!apiKey) {
       return {
-        error: 'TWENTY_API_KEY não configurado no .env. Configure sua chave API do Twenty.',
-        instructions: '1. Obtenha sua chave no painel do Twenty
-2. Adicione ao .env: TWENTY_API_KEY=sua_chave_aqui
-3. Configure TWENTY_URL se não for localhost',
+        error: 'TWENTY_API_KEY nao configurado no .env. Configure sua chave API do Twenty.',
+        instructions: '1. Obtenha sua chave no painel do Twenty\n2. Adicione ao .env: TWENTY_API_KEY=sua_chave_aqui\n3. Configure TWENTY_URL se nao for localhost',
       };
     }
 
@@ -156,7 +154,7 @@ export default {
       let method = 'GET';
       let payload = {};
 
-      // Extrai parâmetros específicos
+      // Extrai parametros especificos
       const {
         first_name, last_name, email, phone, company_id, contact_id,
         company_name, company_domain,
@@ -180,7 +178,7 @@ export default {
           break;
 
         case 'update_contact':
-          if (!contact_id) return { error: 'contact_id é obrigatório para update' };
+          if (!contact_id) return { error: 'contact_id e obrigatorio para update' };
           apiUrl = `${twentyUrl}/api/v1/contacts/${contact_id}`;
           method = 'PATCH';
           payload = {
@@ -208,7 +206,7 @@ export default {
           break;
 
         case 'update_company':
-          if (!company_id) return { error: 'company_id é obrigatório para update' };
+          if (!company_id) return { error: 'company_id e obrigatorio para update' };
           apiUrl = `${twentyUrl}/api/v1/companies/${company_id}`;
           method = 'PATCH';
           payload = {
@@ -222,7 +220,7 @@ export default {
           apiUrl = `${twentyUrl}/api/v1/companies?q=${query || ''}&limit=${limit}`;
           break;
 
-        // Negociações (Deals)
+        // Negociacoes (Deals)
         case 'create_deal':
           apiUrl = `${twentyUrl}/api/v1/deals`;
           method = 'POST';
@@ -235,7 +233,7 @@ export default {
           break;
 
         case 'update_deal':
-          if (!deal_id) return { error: 'deal_id é obrigatório para update' };
+          if (!deal_id) return { error: 'deal_id e obrigatorio para update' };
           apiUrl = `${twentyUrl}/api/v1/deals/${deal_id}`;
           method = 'PATCH';
           payload = {
@@ -263,7 +261,7 @@ export default {
           break;
 
         case 'update_task':
-          if (!task_id) return { error: 'task_id é obrigatório para update' };
+          if (!task_id) return { error: 'task_id e obrigatorio para update' };
           apiUrl = `${twentyUrl}/api/v1/tasks/${task_id}`;
           method = 'PATCH';
           payload = {
@@ -283,7 +281,7 @@ export default {
           break;
 
         default:
-          return { error: `Ação desconhecida: ${action}` };
+          return { error: `Acao desconhecida: ${action}` };
       }
 
       const headers = {
@@ -317,12 +315,12 @@ export default {
 
       const data = await response.json();
 
-      // Formatar resposta com base na ação
+      // Formatar resposta com base na acao
       return formatTwentyResponse(action, data);
 
     } catch (err) {
       return {
-        error: `Não foi possível executar ação no Twenty CRM: ${err.message}`,
+        error: `Nao foi possivel executar acao no Twenty CRM: ${err.message}`,
         action,
         url: process.env.TWENTY_URL,
       };
@@ -331,7 +329,7 @@ export default {
 };
 
 /**
- * Formata a resposta com base na ação
+ * Formata a resposta com base na acao
  */
 function formatTwentyResponse(action, data) {
   const defaultResponse = { success: true, data };
@@ -372,7 +370,7 @@ function formatTwentyResponse(action, data) {
       return {
         ...defaultResponse,
         deal: data,
-        message: `Negociação ${action === 'create_deal' ? 'criada' : 'atualizada'} com sucesso`,
+        message: `Negociacao ${action === 'create_deal' ? 'criada' : 'atualizada'} com sucesso`,
       };
 
     case 'search_deals':

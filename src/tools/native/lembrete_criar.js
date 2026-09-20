@@ -26,12 +26,20 @@ export default {
         enum: ['notify', 'tts', 'all'],
         description: 'notify=só notificação, tts=fala em voz alta, all=ambos (padrão: all)',
       },
+      acao_tool: {
+        type: 'string',
+        description: 'Nome de uma ferramenta para EXECUTAR quando o lembrete disparar (ex: canal_dark_rotina_diaria). A mensagem vira o resultado da ferramenta.',
+      },
+      acao_args: {
+        type: 'object',
+        description: 'Argumentos para a acao_tool. Ex: { "nicho": "misterio", "duracao_segundos": 60 }',
+      },
     },
-    required: ['mensagem', 'quando'],
+    required: ['quando'],
   },
 
-  async execute({ mensagem, quando, tipo = 'all' }) {
-    if (!mensagem) return { error: 'Informe a mensagem do lembrete.' };
+  async execute({ mensagem, quando, tipo = 'all', acao_tool, acao_args } = {}) {
+    if (!mensagem && !acao_tool) return { error: 'Informe a mensagem do lembrete ou a acao_tool a executar.' };
     if (!quando)   return { error: 'Informe quando deve disparar.' };
 
     const parsed = parseScheduleExpression(quando);
@@ -40,13 +48,19 @@ export default {
       return { error: `Não entendi o horário "${quando}". Tente: "às 20h", "em 10 minutos", "amanhã às 8h", "todo dia às 20h".` };
     }
 
+    const payload = { message: mensagem };
+    if (acao_tool) {
+      payload.actionTool = acao_tool;
+      if (acao_args && typeof acao_args === 'object') payload.actionArgs = acao_args;
+    }
+
     const id = schedules.add({
-      label:      mensagem,
+      label:      mensagem || `Executar ${acao_tool}`,
       runAt:      parsed.runAt,
       cron:       parsed.cron,
       repeat:     parsed.repeat,
       actionType: tipo,
-      payload:    { message: mensagem },
+      payload,
     });
 
     // Formata a hora de disparo para confirmação

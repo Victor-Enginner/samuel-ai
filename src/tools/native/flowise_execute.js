@@ -2,21 +2,21 @@
  * Tool: flowise_execute
  * Executa um fluxo de trabalho (workflow) no Flowise
  * 
- * Flowise é um construtor visual low-code para criar agentes de IA e workflows LLM
+ * Flowise e um construtor visual low-code para criar agentes de IA e workflows LLM
  * Site: https://flowise.ai
  * GitHub: https://github.com/flowiseai/flowise
  * 
  * Requisitos:
  * - Flowise deve estar rodando (local ou remoto)
  * - Configure FLOWISE_URL no .env (ex: http://localhost:3000)
- * - Configure FLOWISE_API_KEY se usar autenticação
+ * - Configure FLOWISE_API_KEY se usar autenticacao
  */
 
 import fetch from 'node-fetch';
 
 export default {
   name: 'flowise_execute',
-  description: 'Executa um workflow específico no Flowise. Permite interagir com fluxos de IA criados visualmente.',
+  description: 'Executa um workflow especifico no Flowise. Permite interagir com fluxos de IA criados visualmente.',
   parameters: {
     type: 'object',
     properties: {
@@ -26,7 +26,7 @@ export default {
       },
       chat_id: {
         type: 'string',
-        description: 'ID da sessão de chat (para manter contexto)',
+        description: 'ID da sessao de chat (para manter contexto)',
       },
       question: {
         type: 'string',
@@ -34,12 +34,12 @@ export default {
       },
       overrideConfig: {
         type: 'object',
-        description: 'Configurações para substituir no fluxo (opcional)',
+        description: 'Configuracoes para substituir no fluxo (opcional)',
         additionalProperties: true,
       },
       history: {
         type: 'array',
-        description: 'Histórico de mensagens para manter contexto',
+        description: 'Historico de mensagens para manter contexto',
         items: {
           type: 'object',
           properties: {
@@ -60,7 +60,7 @@ export default {
       // Montar a URL da API
       let apiUrl = `${flowiseUrl}/api/v1/prediction`;
 
-      // Se tiver flow_id, usar endpoint específico
+      // Se tiver flow_id, usar endpoint especifico
       if (flow_id) {
         apiUrl = `${flowiseUrl}/api/v1/prediction/${flow_id}`;
       }
@@ -138,11 +138,9 @@ export default {
 
     } catch (err) {
       return {
-        error: `Não foi possível executar o fluxo no Flowise: ${err.message}`,
+        error: `Nao foi possivel executar o fluxo no Flowise: ${err.message}`,
         url: process.env.FLOWISE_URL,
-        instructions: '1. Inicie o Flowise: npm run start
-2. Configure no .env: FLOWISE_URL=http://localhost:3000
-3. Opcional: FLOWISE_API_KEY=sua_chave',
+        instructions: '1. Inicie o Flowise: npm run start\n2. Configure no .env: FLOWISE_URL=http://localhost:3000\n3. Opcional: FLOWISE_API_KEY=sua_chave',
       };
     }
   },

@@ -3,17 +3,18 @@
 ## Índice
 
 1. [Visão Geral](#1-visão-geral)
-2. [FreeLLMAPI - Agregador de LLMs Gratuitos](#2-freellmapi---agregador-de-llms-gratuitos)
-3. [CodeRabbit - Revisão de Código com IA](#3-coderabbit---revisão-de-código-com-ia)
-4. [Flowise - Construtor Visual de Workflows](#4-flowise---construtor-visual-de-workflows)
-5. [Open Notebook - Pesquisa com IA](#5-open-notebook---pesquisa-com-ia)
-6. [OpenSEO - Plataforma SEO](#6-openseo---plataforma-seo)
-7. [No-AI-Slop - Limpeza de Texto](#7-no-ai-slop---limpeza-de-texto)
-8. [Coolify - PaaS Auto-hospedado](#8-coolify---paas-auto-hospedado)
-9. [Twenty CRM - Gerenciamento de Relacionamento](#9-twenty-crm---gerenciamento-de-relacionamento)
-10. [Configuração](#10-configuração)
-11. [Uso com o Samuel AI](#11-uso-com-o-samuel-ai)
-12. [Resolução de Problemas](#12-resolução-de-problemas)
+2. [YouTube Automation Agent - Automação de Canal YouTube](#2-youtube-automation-agent---automação-de-canal-youtube)
+3. [FreeLLMAPI - Agregador de LLMs Gratuitos](#3-freellmapi---agregador-de-llms-gratuitos)
+4. [CodeRabbit - Revisão de Código com IA](#4-coderabbit---revisão-de-código-com-ia)
+5. [Flowise - Construtor Visual de Workflows](#5-flowise---construtor-visual-de-workflows)
+6. [Open Notebook - Pesquisa com IA](#6-open-notebook---pesquisa-com-ia)
+7. [OpenSEO - Plataforma SEO](#7-openseo---plataforma-seo)
+8. [No-AI-Slop - Limpeza de Texto](#8-no-ai-slop---limpeza-de-texto)
+9. [Coolify - PaaS Auto-hospedado](#9-coolify---paas-auto-hospedado)
+10. [Twenty CRM - Gerenciamento de Relacionamento](#10-twenty-crm---gerenciamento-de-relacionamento)
+11. [Configuração](#12-configuração)
+12. [Uso com o Samuel AI](#13-uso-com-o-samuel-ai)
+13. [Resolução de Problemas](#14-resolução-de-problemas)
 
 ---
 

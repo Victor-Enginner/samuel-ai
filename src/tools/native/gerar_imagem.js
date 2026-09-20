@@ -1,4 +1,11 @@
 import { generateAgnesImage, isAgnesConfigured } from '../../media/providers/agnes.js';
+import { generateFreeLLMApiImage, isFreeLLMApiMediaConfigured } from '../../media/providers/freellmapi.js';
+import { generateCloudflareImage, isCloudflareMediaConfigured } from '../../media/providers/cloudflare.js';
+
+/** Emite progresso em tempo real para a interface (WS media_progress) quando disponível. */
+function reportProgress(context, event) {
+  try { context?.onProgress?.(event); } catch { /* progresso nunca derruba a geração */ }
+}
 
 const RATIOS = [
   ['1:1', 1], ['3:4', 3 / 4], ['4:3', 4 / 3], ['16:9', 16 / 9],
@@ -50,8 +57,46 @@ export default {
         imagem_referencia,
         provedor = 'auto',
       } = args || {};
-      const useAgnes = provedor === 'agnes' || (provedor === 'auto' && isAgnesConfigured());
-      if (useAgnes) {
+      // ═══ CASCATA DE MÍDIA 100% FREE (2026-09-18) ═══
+      // Orem: FreeLLMAPI (proxy local) → Cloudflare Workers AI (10k neurons/dia)
+      // → Agnes SÓ se o usuário pedir explicitamente (provedor='agnes').
+      // Sem Pollinations, sem Groq/Gemini, sem custo, sem queimar rate limit de LLM.
+
+      // Camada 1: FreeLLMAPI (mesmo proxy dos LLMs free)
+      if (provedor !== 'agnes' && provedor !== 'alternativo' && isFreeLLMApiMediaConfigured()) {
+        try {
+          reportProgress(context, { tool: 'gerar_imagem', provider: 'freellmapi', status: 'generating', message: 'Gerando imagem via FreeLLMAPI...' });
+          const result = await generateFreeLLMApiImage({ prompt: descricao }, { signal: context.signal });
+          return {
+            ...result,
+            images: [result.imageUrl],
+            message: imagem_referencia ? 'Imagem transformada com sucesso.' : 'Imagem gerada com sucesso.',
+          };
+        } catch (mediaError) {
+          if (context.signal?.aborted) throw mediaError;
+          console.warn(`  [gerar_imagem] FreeLLMAPI falhou: ${mediaError.message?.slice(0, 80)}`);
+        }
+      }
+
+      // Camada 2: Cloudflare Workers AI — free tier generativo (10k neurons/dia)
+      if (provedor !== 'agnes' && provedor !== 'alternativo' && isCloudflareMediaConfigured()) {
+        try {
+          reportProgress(context, { tool: 'gerar_imagem', provider: 'cloudflare', status: 'generating', message: 'Gerando imagem via Cloudflare Workers AI...' });
+          const result = await generateCloudflareImage({ prompt: descricao }, { signal: context.signal });
+          return {
+            ...result,
+            images: [result.imageUrl],
+            message: imagem_referencia ? 'Imagem transformada com sucesso.' : 'Imagem gerada com sucesso.',
+          };
+        } catch (mediaError) {
+          if (context.signal?.aborted) throw mediaError;
+          console.warn(`  [gerar_imagem] Cloudflare falhou: ${mediaError.message?.slice(0, 80)}`);
+        }
+      }
+
+      // Opt-in explícito: Agnes só quando o usuário pede provedor='agnes'
+      if (provedor === 'agnes' && isAgnesConfigured()) {
+        reportProgress(context, { tool: 'gerar_imagem', provider: 'agnes', status: 'generating', message: 'Gerando imagem com a Agnes...' });
         const result = await generateAgnesImage({
           prompt: descricao,
           size: qualidade,
@@ -65,18 +110,13 @@ export default {
         };
       }
 
-      if (imagem_referencia) throw new Error('A transformação de imagem exige que a Agnes esteja ativada.');
-      const imageUrl = pollinationsUrl(descricao, largura, altura);
-      return {
-        success: true,
-        provider: 'pollinations',
-        type: 'image',
-        status: 'completed',
-        imageUrl,
-        images: [imageUrl],
-        prompt: descricao,
-        message: 'Imagem preparada com sucesso.',
-      };
+      if (imagem_referencia) throw new Error('A transformação de imagem exige que a Agnes esteja ativada (provedor=agnes).');
+
+      // Nenhuma camada disponível — mensagem clara em vez de fallback silencioso.
+      throw new Error(
+        'Nenhum motor de imagem disponível. Configure o FreeLLMAPI (FREELLMAPI_URL) '
+        + 'ou a Cloudflare Workers AI (CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID) no .env.'
+      );
     } catch (error) {
       return {
         success: false,

@@ -2,10 +2,10 @@
 chcp 65001 >nul 2>&1
 
 echo ============================================================================
-echo  INSTALADOR DE SERVIÇOS EXTERNOS PARA SAMUEL AI
+echo  INSTALADOR DE SERVICOS EXTERNOS PARA SAMUEL AI
 echo ============================================================================
 echo.
-echo Este script instala e configura os serviços externos integrados:
+echo Este script instala e configura os servicos externos integrados:
 echo   - FreeLLMAPI (agregador de 34+ provedores LLM gratuitos)
 echo   - Flowise (construtor visual de workflows de IA)
 echo   - Open Notebook (alternativa ao NotebookLM)
@@ -13,10 +13,15 @@ echo   - OpenSEO (plataforma SEO open-source)
 echo   - Coolify (PaaS auto-hospedado)
 echo   - Twenty CRM (CRM open-source)
 echo   - CodeRabbit CLI (revisao de codigo com IA)
-echo   - No-AI-Slop CLI (limpeza de texto)
+echo   - No-AI-Slop CLI (deteccao de texto gerado por IA)
 echo   - YouTube Automation Agent (automacao de canal YouTube)
 echo   - LongCat Video (geracao de videos com IA)
 echo   - CodeNotch (monitoramento de limites de IA)
+echo   - PrimeIntellect AI Agent (plataforma de agentes de IA)
+echo   - DeepSeek Harness (fine-tuning de modelos)
+echo   - Firecrawl Anydoc (extracao de dados de documentos)
+echo   - Archify (gerenciamento de conhecimento)
+echo   - Uncensored AI Proxy (modelos sem censura)
 echo.
 echo ============================================================================
 echo.
@@ -25,26 +30,31 @@ setlocal enabledelayedexpansion
 
 :MENU
 cls
-echo Escolha uma opção:
+echo Escolha uma opcao:
 echo.
-echo 1.  Instalar TODOS os serviços (recomendado)
+echo 1.  Instalar TODOS os servicos (recomendado)
 echo 2.  Instalar FreeLLMAPI (agregador de LLMs)
 echo 3.  Instalar Flowise (workflows de IA)
-echo 4.  Instalar Open Notebook (pesquisa com IA)
+echo 4.  Instalar Open Notebook (notebook open-source)
 echo 5.  Instalar OpenSEO (SEO)
 echo 6.  Instalar Coolify (deploy)
 echo 7.  Instalar Twenty CRM
 echo 8.  Instalar CodeRabbit CLI
- echo 9.  Instalar No-AI-Slop CLI
+echo 9.  Instalar No-AI-Slop CLI
 echo 10. Instalar YouTube Automation Agent
 echo 11. Instalar LongCat Video (geracao de videos)
-echo 12. Instalar CodeNotch (monitor de limites de IA - Windows)
-echo 13. Configurar variaveis de ambiente
- echo.
+echo 12. Instalar CodeNotch (monitor de limites de IA)
+echo 13. Instalar PrimeIntellect AI Agent
+echo 14. Instalar DeepSeek Harness
+echo 15. Instalar Firecrawl Anydoc
+echo 16. Instalar Archify
+echo 17. Instalar Uncensored AI Proxy
+echo 18. Configurar variaveis de ambiente
+echo.
 echo 0.  Sair
 echo.
 
-set /p choice=Escolha uma opção (0-13):
+set /p choice=Escolha uma opcao (0-18):
 
 if "%choice%"=="0" goto END
 if "%choice%"=="1" goto ALL
@@ -59,9 +69,14 @@ if "%choice%"=="9" goto NO_AI_SLOP
 if "%choice%"=="10" goto YOUTUBE_AGENT
 if "%choice%"=="11" goto LONGCAT
 if "%choice%"=="12" goto CODENOTCH
-if "%choice%"=="13" goto CONFIG_ENV
+if "%choice%"=="13" goto PRIME_AGENT
+if "%choice%"=="14" goto DEEPSEEK_HARNESS
+if "%choice%"=="15" goto ANYDOC
+if "%choice%"=="16" goto ARCHIFY
+if "%choice%"=="17" goto UNCENSORED_AI
+if "%choice%"=="18" goto CONFIG_ENV
 
-echo Opção inválida. Tente novamente.
+echo Opcao invalida. Tente novamente.
 pause
 goto MENU
 
@@ -77,6 +92,11 @@ call :NO_AI_SLOP
 call :YOUTUBE_AGENT
 call :LONGCAT
 call :CODENOTCH
+call :PRIME_AGENT
+call :DEEPSEEK_HARNESS
+call :ANYDOC
+call :ARCHIFY
+call :UNCENSORED_AI
 call :CONFIG_ENV
 goto MENU
 
@@ -84,54 +104,35 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO FreeLLMAPI
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "freellmapi" (
-    echo FreeLLMAPI já está instalado em ./external/freellmapi
+    echo FreeLLMAPI ja esta instalado em ./external/freellmapi
 ) else (
-    echo Clonando repositório FreeLLMAPI...
+    echo Clonando repositorio FreeLLMAPI...
     git clone https://github.com/tashfeenahmed/freellmapi.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório FreeLLMAPI
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio FreeLLMAPI & pause & goto MENU)
     cd freellmapi
     echo Criando arquivo .env para FreeLLMAPI...
     (
         echo # FreeLLMAPI Configuration
-        echo # Portas: 8000 para a API
         echo PORT=8000
-        echo # Habilitar API key opcional
         echo REQUIRE_API_KEY=false
-        echo # Log level
         echo LOG_LEVEL=info
     ) > .env
-    
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências do FreeLLMAPI
-        pause
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias do FreeLLMAPI & pause)
     echo FreeLLMAPI instalado com sucesso!
     echo Para iniciar: cd external/freellmapi && npm start
     echo Acesse: http://localhost:8000
-    echo.
-    echo Adicione ao .env do Samuel AI:
-    echo FREELLMAPI_URL=http://localhost:8000/v1
+    echo Adicione ao .env do Samuel AI: FREELLMAPI_URL=http://localhost:8000/v1
     cd ..
 )
-
 pause
 goto MENU
 
@@ -139,43 +140,28 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO Flowise
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "flowise" (
-    echo Flowise já está instalado em ./external/flowise
+    echo Flowise ja esta instalado em ./external/flowise
 ) else (
-    echo Clonando repositório Flowise...
+    echo Clonando repositorio Flowise...
     git clone https://github.com/flowiseai/flowise.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório Flowise
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio Flowise & pause & goto MENU)
     cd flowise
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências do Flowise
-        pause
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias do Flowise & pause)
     echo Flowise instalado com sucesso!
     echo Para iniciar: cd external/flowise && npm run start
     echo Acesse: http://localhost:3000
-    echo.
-    echo Adicione ao .env do Samuel AI:
-    echo FLOWISE_URL=http://localhost:3000
+    echo Adicione ao .env do Samuel AI: FLOWISE_URL=http://localhost:3000
     cd ..
 )
-
 pause
 goto MENU
 
@@ -183,46 +169,30 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO Open Notebook
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "open-notebook" (
-    echo Open Notebook já está instalado em ./external/open-notebook
+    echo Open Notebook ja esta instalado em ./external/open-notebook
 ) else (
-    echo Clonando repositório Open Notebook...
+    echo Clonando repositorio Open Notebook...
     git clone https://github.com/lfnovo/open-notebook.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório Open Notebook
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio Open Notebook & pause & goto MENU)
     cd open-notebook
     echo Copiando arquivo .env.example...
     copy .env.example .env >nul
-    
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências do Open Notebook
-        pause
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias do Open Notebook & pause)
     echo Open Notebook instalado com sucesso!
     echo Para iniciar: cd external/open-notebook && npm run start
     echo Acesse: http://localhost:3001
-    echo.
-    echo Adicione ao .env do Samuel AI:
-    echo OPEN_NOTEBOOK_URL=http://localhost:3001
+    echo Adicione ao .env do Samuel AI: OPEN_NOTEBOOK_URL=http://localhost:3001
     cd ..
 )
-
 pause
 goto MENU
 
@@ -230,46 +200,30 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO OpenSEO
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "open-seo" (
-    echo OpenSEO já está instalado em ./external/open-seo
+    echo OpenSEO ja esta instalado em ./external/open-seo
 ) else (
-    echo Clonando repositório OpenSEO...
+    echo Clonando repositorio OpenSEO...
     git clone https://github.com/every-app/open-seo.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório OpenSEO
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio OpenSEO & pause & goto MENU)
     cd open-seo
     echo Copiando arquivo .env.example...
     if exist .env.example copy .env.example .env >nul
-    
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências do OpenSEO
-        pause
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias do OpenSEO & pause)
     echo OpenSEO instalado com sucesso!
     echo Para iniciar: cd external/open-seo && npm run start
     echo Acesse: http://localhost:3002
-    echo.
-    echo Adicione ao .env do Samuel AI:
-    echo OPENSEO_URL=http://localhost:3002
+    echo Adicione ao .env do Samuel AI: OPENSEO_URL=http://localhost:3002
     cd ..
 )
-
 pause
 goto MENU
 
@@ -277,46 +231,30 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO Coolify
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "coolify" (
-    echo Coolify já está instalado em ./external/coolify
+    echo Coolify ja esta instalado em ./external/coolify
 ) else (
-    echo Clonando repositório Coolify...
+    echo Clonando repositorio Coolify...
     git clone https://github.com/coollabsio/coolify.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório Coolify
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio Coolify & pause & goto MENU)
     cd coolify
     echo Copiando arquivo .env.example...
     copy .env.example .env >nul
-    
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências do Coolify
-        pause
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias do Coolify & pause)
     echo Coolify instalado com sucesso!
     echo Para iniciar: cd external/coolify && npm run start
     echo Acesse: http://localhost:3000
-    echo.
-    echo Adicione ao .env do Samuel AI:
-    echo COOLIFY_URL=http://localhost:3000
+    echo Adicione ao .env do Samuel AI: COOLIFY_URL=http://localhost:3000
     cd ..
 )
-
 pause
 goto MENU
 
@@ -324,46 +262,30 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO Twenty CRM
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "twenty" (
-    echo Twenty CRM já está instalado em ./external/twenty
+    echo Twenty CRM ja esta instalado em ./external/twenty
 ) else (
-    echo Clonando repositório Twenty...
+    echo Clonando repositorio Twenty...
     git clone https://github.com/twentyhq/twenty.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório Twenty
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio Twenty & pause & goto MENU)
     cd twenty
     echo Copiando arquivo .env.example...
     copy .env.example .env >nul
-    
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências do Twenty
-        pause
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias do Twenty & pause)
     echo Twenty CRM instalado com sucesso!
     echo Para iniciar: cd external/twenty && npm run start
     echo Acesse: http://localhost:3000
-    echo.
-    echo Adicione ao .env do Samuel AI:
-    echo TWENTY_URL=http://localhost:3000
+    echo Adicione ao .env do Samuel AI: TWENTY_URL=http://localhost:3000
     cd ..
 )
-
 pause
 goto MENU
 
@@ -371,27 +293,16 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO CodeRabbit CLI
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 echo Instalando CodeRabbit CLI globalmente...
 npm install -g @coderabbitai/cli
-if errorlevel 1 (
-    echo ERRO: Falha ao instalar CodeRabbit CLI
-    echo Tente: npm install -g @coderabbitai/cli
-    pause
-    goto MENU
-)
-
+if errorlevel 1 (echo ERRO: Falha ao instalar CodeRabbit CLI & echo Tente: npm install -g @coderabbitai/cli & pause & goto MENU)
 echo CodeRabbit CLI instalado com sucesso!
 echo Para autenticar: coderabbit login
-echo.
-echo Adicione ao .env do Samuel AI:
-echo CODE_RABBIT_API_KEY=sua_chave_aqui
-
+echo Adicione ao .env do Samuel AI: CODE_RABBIT_API_KEY=sua_chave_aqui
 pause
 goto MENU
 
@@ -399,24 +310,15 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO No-AI-Slop CLI
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 echo Instalando No-AI-Slop CLI globalmente...
 npm install -g no-ai-slop
-if errorlevel 1 (
-    echo ERRO: Falha ao instalar No-AI-Slop CLI
-    echo Tente: npm install -g no-ai-slop
-    pause
-    goto MENU
-)
-
+if errorlevel 1 (echo ERRO: Falha ao instalar No-AI-Slop CLI & echo Tente: npm install -g no-ai-slop & pause & goto MENU)
 echo No-AI-Slop CLI instalado com sucesso!
 echo Para usar: no-ai-slop "seu texto aqui"
-
 pause
 goto MENU
 
@@ -424,172 +326,88 @@ goto MENU
 echo.
 echo ============================================================================
 echo  INSTALANDO YouTube Automation Agent (AgentTube/Lumen)
- echo ============================================================================
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "youtube-automation-agent" (
-    echo YouTube Automation Agent já está instalado em ./external/youtube-automation-agent
+    echo YouTube Automation Agent ja esta instalado
 ) else (
-    echo Clonando repositório YouTube Automation Agent...
+    echo Clonando repositorio YouTube Automation Agent...
     git clone https://github.com/darkzOGx/youtube-automation-agent.git
-    if errorlevel 1 (
-        echo ERRO: Não foi possível clonar o repositório YouTube Automation Agent
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar o repositorio & pause & goto MENU)
     cd youtube-automation-agent
-    echo Instalando dependências...
+    echo Instalando dependencias...
     npm install
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependências
-        echo Tente manualmente: cd external/youtube-automation-agent && npm install
-        pause
-        goto MENU
-    )
-    
-    echo Criando arquivo .env básico...
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias & pause & goto MENU)
+    echo Criando arquivo .env basico...
     (
         echo # YouTube Automation Agent Configuration
-        echo # Gerado por Samuel AI
-        echo.
-        echo # Application
         echo NODE_ENV=production
         echo PORT=3456
         echo CHANNEL_NAME=My YouTube Channel
-        echo TARGET_AUDIENCE=
         echo YOUTUBE_REGION=US
         echo DEFAULT_PRIVACY_STATUS=private
-        echo.
-        echo # AI Provider (escolha um)
-        echo # OPENAI_API_KEY=
-        echo # OPENROUTER_API_KEY=
-        echo # GEMINI_API_KEY=
-        echo.
-        echo # YouTube Data API
-        echo # Coloque as credenciais em config/credentials.json
-        echo.
-        echo # Performance
-        echo MAX_CONCURRENT_JOBS=1
-        echo GENERATION_STAGE_MAX_ATTEMPTS=2
-        echo GENERATION_RETRY_BASE_MS=1000
     ) > .env
-    
     echo YouTube Automation Agent instalado com sucesso!
-    echo.
-    echo PRÓXIMOS PASSOS:
-    echo 1. Configure as credenciais do YouTube Data API
-    echo    - Crie um projeto no Google Cloud Console
-    echo    - Ative a API "YouTube Data API v3"
-    echo    - Crie credenciais OAuth 2.0 (Desktop app)
-    echo    - Salve como config/credentials.json
-    echo.
-    echo 2. Configure um provedor de IA no .env
-    echo    - Escolha um: OPENAI_API_KEY, OPENROUTER_API_KEY ou GEMINI_API_KEY
-    echo.
-    echo 3. Inicie o serviço:
-    echo    cd external/youtube-automation-agent && npm start
-    echo.
-    echo 4. Acesse o dashboard: http://localhost:3456
-    echo.
-    echo 5. Execute o walkthrough: npm run walkthrough
-    echo.
+    echo Para iniciar: cd external/youtube-automation-agent && npm start
+    echo Acesse: http://localhost:3456
     echo Adicione ao .env do Samuel AI:
     echo YOUTUBE_AGENT_URL=http://localhost:3456
     echo YOUTUBE_AGENT_PATH=external/youtube-automation-agent
     cd ..
 )
-
 pause
 goto MENU
 
 :LONGCAT
 echo.
 echo ============================================================================
-echo  INSTALANDO LongCat Video (geracao de videos com IA)
+echo  INSTALANDO LongCat Video
 echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "external" mkdir external
 cd external
-
 if exist "cog-longcat" (
-    echo LongCat Video (cog-longcat) ja esta instalado em ./external/cog-longcat
+    echo LongCat Video ja esta instalado
 ) else (
     echo Clonando repositorio cog-longcat...
     git clone https://github.com/lucataco/cog-longcat.git
-    if errorlevel 1 (
-        echo ERRO: Nao foi possivel clonar o repositorio cog-longcat
-        pause
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar & pause & goto MENU)
     cd cog-longcat
     echo Instalando dependencias...
     pip install -r requirements.txt
-    if errorlevel 1 (
-        echo ERRO: Falha ao instalar dependencias do cog-longcat
-        echo Tente manualmente: cd external/cog-longcat && pip install -r requirements.txt
-        pause
-        cd ..
-        goto MENU
-    )
-    
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias & pause)
     echo LongCat Video instalado com sucesso!
-    echo.
-    echo PROXIMOS PASSOS:
-    echo 1. Configure COG_API_KEY ou REPLICATE_API_TOKEN no .env do Samuel AI
-    echo 2. Use a tool longcat_video com action: "generate"
-    echo.
-    echo Para usar com Cog:
-    echo    - Crie conta em https://cog.ai
-    echo    - Obtenha sua API key
-    echo    - Adicione ao .env: COG_API_KEY=sua_chave
-    echo.
-    echo Para usar com Replicate:
-    echo    - Crie conta em https://replicate.com
-    echo    - Obtenha sua API token
-    echo    - Adicione ao .env: REPLICATE_API_TOKEN=sua_chave
+    echo Configure COG_API_KEY ou REPLICATE_API_TOKEN no .env do Samuel AI
+    echo Para usar: tool longcat_video action: "generate"
     cd ..
 )
-
 pause
 goto MENU
 
 :CODENOTCH
 echo.
 echo ============================================================================
-echo  INSTALANDO CodeNotch (monitor de limites de IA)
+echo  INSTALANDO CodeNotch (Windows alternative)
 echo ============================================================================
 echo.
-
-echo IMPORTANTE: CodeNotch e um app macOS e NAO funciona no Windows.
+echo IMPORTANTE: CodeNotch e um app macOS. No Windows, usamos uma alternativa.
 echo.
-echo Para Windows, vou configurar uma alternativa em Node.js...
-
 cd /d "%~dp0"
 cd ..
-
 if not exist "scripts" mkdir scripts
 cd scripts
-
 if exist "codenotch_monitor" (
-    echo CodeNotch Windows alternative ja esta configurado em ./scripts/codenotch_monitor
+    echo CodeNotch Windows alternative ja esta configurado
 ) else (
-    echo Criando script de monitoramento para Windows...
+    echo Criando script de monitoramento...
     mkdir codenotch_monitor
     cd codenotch_monitor
-    
-    echo Criando package.json...
     (
         echo {
         echo   "name": "codenotch-windows-monitor",
@@ -600,38 +418,205 @@ if exist "codenotch_monitor" (
         echo   }
         echo }
     ) > package.json
-    
-    echo.
     echo CodeNotch Windows alternative configurado!
-    echo.
-    echo PARA COMPLETAR A INSTALACAO:
-    echo 1. cd scripts/codenotch_monitor
-    echo 2. npm install
-    echo 3. Use a tool codenotch com action: "setup_windows" para configurar automaticamente
-    echo.
-    echo Para monitorar limites manualmente:
-    echo - Use a tool codenotch com action: "check_limits"
+    echo PARA COMPLETAR: cd scripts/codenotch_monitor && npm install
     cd ..
     cd ..
 )
+pause
+goto MENU
 
+:PRIME_AGENT
+echo.
+echo ============================================================================
+echo  INSTALANDO PrimeIntellect AI Agent
+echo ============================================================================
+echo.
+cd /d "%~dp0"
+cd ..
+if not exist "external" mkdir external
+cd external
+if exist "prime-agent" (
+    echo PrimeIntellect AI Agent ja esta instalado
+) else (
+    echo Clonando repositorio PrimeIntellect AI Agent...
+    git clone https://github.com/PrimeIntellect-ai/prime-agent.git
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar & pause & goto MENU)
+    cd prime-agent
+    echo Instalando dependencias...
+    npm install
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias & pause)
+    echo Criando arquivo .env basico...
+    (echo # PrimeIntellect AI Agent & echo PORT=8000 & echo NODE_ENV=development) > .env
+    echo PrimeIntellect AI Agent instalado com sucesso!
+    echo Para iniciar: cd external/prime-agent && npm run dev
+    echo Acesse: http://localhost:8000
+    echo Adicione ao .env do Samuel AI: PRIME_AGENT_URL=http://localhost:8000
+    cd ..
+)
+pause
+goto MENU
+
+:DEEPSEEK_HARNESS
+echo.
+echo ============================================================================
+echo  INSTALANDO DeepSeek Harness
+echo ============================================================================
+echo.
+cd /d "%~dp0"
+cd ..
+if not exist "external" mkdir external
+cd external
+if exist "deepseek-harness" (
+    echo DeepSeek Harness ja esta instalado
+) else (
+    echo Clonando repositorio DeepSeek Harness...
+    git clone https://github.com/deepseek-ai/deepseek-harness.git
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar & pause & goto MENU)
+    cd deepseek-harness
+    echo Instalando dependencias...
+    pip install -e .
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias & echo Tente: cd external/deepseek-harness && pip install -e . & pause)
+    echo DeepSeek Harness instalado com sucesso!
+    echo Para iniciar: cd external/deepseek-harness && python -m deepseek_harness.server
+    echo Acesse: http://localhost:8080
+    echo Adicione ao .env do Samuel AI: DEEPSEEK_HARNESS_URL=http://localhost:8080
+    cd ..
+)
+pause
+goto MENU
+
+:ANYDOC
+echo.
+echo ============================================================================
+echo  INSTALANDO Firecrawl Anydoc
+echo ============================================================================
+echo.
+cd /d "%~dp0"
+cd ..
+if not exist "external" mkdir external
+cd external
+if exist "anydoc" (
+    echo Firecrawl Anydoc ja esta instalado
+) else (
+    echo Clonando repositorio Firecrawl Anydoc...
+    git clone https://github.com/firecrawl/anydoc.git
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar & pause & goto MENU)
+    cd anydoc
+    echo Instalando dependencias...
+    npm install
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias & pause)
+    if exist .env.example copy .env.example .env >nul
+    echo Firecrawl Anydoc instalado com sucesso!
+    echo Para iniciar: cd external/anydoc && npm run start
+    echo Acesse: http://localhost:3000
+    echo Adicione ao .env do Samuel AI: ANYDOC_URL=http://localhost:3000
+    cd ..
+)
+pause
+goto MENU
+
+:ARCHIFY
+echo.
+echo ============================================================================
+echo  INSTALANDO Archify
+echo ============================================================================
+echo.
+cd /d "%~dp0"
+cd ..
+if not exist "external" mkdir external
+cd external
+if exist "archify" (
+    echo Archify ja esta instalado
+) else (
+    echo Clonando repositorio Archify...
+    git clone https://github.com/tt-a1i/archify.git
+    if errorlevel 1 (echo ERRO: Nao foi possivel clonar & pause & goto MENU)
+    cd archify
+    echo Instalando dependencias...
+    npm install
+    if errorlevel 1 (echo ERRO: Falha ao instalar dependencias & pause)
+    (echo # Archify Configuration & echo PORT=8080 & echo DATABASE_URL=.) > .env
+    echo Archify instalado com sucesso!
+    echo Para iniciar: cd external/archify && npm run dev
+    echo Acesse: http://localhost:8080
+    echo Adicione ao .env do Samuel AI: ARCHIFY_URL=http://localhost:8080
+    cd ..
+)
+pause
+goto MENU
+
+:UNCENSORED_AI
+echo.
+echo ============================================================================
+echo  INSTALANDO PROXY PARA UNCENSORED AI
+echo ============================================================================
+echo.
+echo Criando proxy em Node.js para Uncensored AI...
+cd /d "%~dp0"
+cd ..
+if not exist "scripts" mkdir scripts
+cd scripts
+if exist "uncensored_proxy" (
+    echo Proxy ja esta configurado
+) else (
+    mkdir uncensored_proxy
+    cd uncensored_proxy
+    (
+        echo {
+        echo   "name": "uncensored-proxy",
+        echo   "version": "1.0.0",
+        echo   "type": "module",
+        echo   "dependencies": {
+        echo     "express": "^4.18.2",
+        echo     "node-fetch": "^3.3.2",
+        echo     "cors": "^2.8.5"
+        echo   }
+        echo }
+    ) > package.json
+    (
+        echo import express from 'express';
+        echo import fetch from 'node-fetch';
+        echo import cors from 'cors';
+        echo const app = express();
+        echo const PORT = process.env.PORT || 3000;
+        echo app.use(cors());
+        echo app.use(express.json());
+        echo app.all('/api/v1/*', async (req, res) => {
+        echo   try {
+        echo     const response = await fetch('https://uncensored.com/ai/api/v1' + req.path, {
+        echo       method: req.method,
+        echo       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + process.env.UNCENSORED_API_TOKEN, ...req.headers },
+        echo       body: JSON.stringify(req.body)
+        echo     });
+        echo     const data = await response.json();
+        echo     res.status(response.status).json(data);
+        echo   } catch (err) { res.status(500).json({ error: err.message }); }
+        echo });
+        echo app.get('/health', (req, res) => { res.json({ status: 'ok', version: '1.0' }); });
+        echo app.listen(PORT, () => { console.log('Uncensored Proxy rodando em http://localhost:' + PORT); });
+    ) > server.js
+    echo Proxy para Uncensored AI criado!
+    echo PARA COMPLETAR: cd scripts/uncensored_proxy && npm install && node server.js
+    echo PROXIMO PASSO: Configure UNCENSORED_API_TOKEN no .env do proxy
+    echo Adicione ao .env do Samuel AI: UNCENSORED_PROXY_URL=http://localhost:3000
+    echo e UNCENSORED_API_TOKEN=seu_token
+    cd ..
+    cd ..
+)
 pause
 goto MENU
 
 :CONFIG_ENV
 echo.
 echo ============================================================================
-echo  CONFIGURANDO VARIÁVEIS DE AMBIENTE
- echo ============================================================================
+echo  CONFIGURANDO VARIAVEIS DE AMBIENTE
+echo ============================================================================
 echo.
-
 cd /d "%~dp0"
 cd ..
-
-echo Verificando se as variáveis já estão no .env...
-
+echo Verificando variaveis do .env...
 set updated=0
-
 for %%v in (
     FREELLMAPI_URL FREELLMAPI_API_KEY
     FLOWISE_URL FLOWISE_API_KEY
@@ -640,45 +625,34 @@ for %%v in (
     COOLIFY_URL COOLIFY_API_KEY
     TWENTY_URL TWENTY_API_KEY
     CODE_RABBIT_API_KEY
-    NO_AI_SLOP_API_URL
-    YOUTUBE_AGENT_URL YOUTUBE_AGENT_API_KEY YOUTUBE_AGENT_PORT YOUTUBE_AGENT_PATH
+    YOUTUBE_AGENT_URL YOUTUBE_AGENT_API_KEY YOUTUBE_AGENT_PORT
     COG_API_KEY REPLICATE_API_TOKEN LONGCAT_MODEL LONGCAT_PROVIDER
-    CODENOTCH_ENABLED CURSOR_API_KEY
+    PRIME_AGENT_URL PRIME_AGENT_API_KEY
+    DEEPSEEK_HARNESS_URL DEEPSEEK_HARNESS_API_KEY
+    ANYDOC_URL ANYDOC_API_KEY
+    ARCHIFY_URL ARCHIFY_API_KEY
+    UNCENSORED_PROXY_URL UNCENSORED_API_TOKEN
 ) do (
-    echo Verificando %%v...
     findstr /c:"^%%v=" .env >nul
-    if errorlevel 1 (
-        echo Adicionando %%v ao .env...
-        echo %%v=>> .env
-        set updated=1
-    )
+    if errorlevel 1 (echo Adicionando %%v ao .env... & echo %%v=>> .env & set updated=1)
 )
-
-if %updated%==1 (
-    echo.
-    echo Variáveis de ambiente atualizadas!
-) else (
-    echo.
-    echo Todas as variáveis já estão configuradas no .env
-)
-
+if %updated%==1 (echo. & echo Variaveis de ambiente atualizadas!) else (echo. & echo Todas as variaveis ja estao configuradas)
 echo.
-echo Editando .env para configurar os serviços...
+echo Editando .env...
 notepad .env
-
 pause
 goto MENU
 
 :END
 echo.
 echo ============================================================================
-echo  INSTALAÇÃO FINALIZADA
- echo ============================================================================
+echo  INSTALACAO FINALIZADA
+echo ============================================================================
 echo.
-echo Próximos passos:
-echo 1. Inicie os serviços que deseja usar
-echo 2. Configure as variáveis de ambiente no .env
-3. Reinicie o Samuel AI
+echo Proximos passos:
+echo 1. Inicie os servicos que deseja usar
+echo 2. Configure as variaveis de ambiente no .env
+echo 3. Reinicie o Samuel AI
 echo.
 pause
 exit /b 0

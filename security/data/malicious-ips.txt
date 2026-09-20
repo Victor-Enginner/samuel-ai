@@ -1,0 +1,4 @@
+# IOCs de rede confirmados — incidente C2 2026-08-14 (VM Kali -> 51.77.132.82)
+# Fonte: relatorio-c2-51.77.132.82.md (WhatsApp transfers / auditoria interna)
+# Formato: um IP ou CIDR por linha. Linhas com # sao ignoradas.
+51.77.132.82

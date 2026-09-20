@@ -1,109 +1,175 @@
 /**
  * Tool: open_seo
- * Análise SEO com Open SEO
+ * Otimizacao SEO com Open SEO
  * 
- * Open SEO é uma alternativa open-source ao Semrush e Ahrefs
- * para análise de SEO e研发
- * Site: https://openseo.so
- * GitHub: https://github.com/every-app/open-seo
+ * Open SEO e uma suite de ferramentas de otimizacao para mecanismos de busca
+ * Site: https://github.com/every-app/open-seo
  * 
  * Requisitos:
- * - Open SEO deve estar rodando (local ou remoto)
- * - Configure OPEN_SEO_URL no .env
- * - Configure OPEN_SEO_API_KEY para autenticação
+ * - Configure OPEN_SEO_URL no .env (ex: http://localhost:8080)
+ * - Configure OPEN_SEO_API_KEY para autenticacao
  */
 
 import fetch from 'node-fetch';
-import { exec, spawn } from 'child_process';
-import { promisify } from 'util';
-import { existsSync, mkdirSync, writeFileSync } from 'fs';
-import { join } from 'path';
-
-const execAsync = promisify(exec);
 
 export default {
   name: 'open_seo',
-  description: 'Realiza análise SEO completa de sites e páginas. Alternativa open-source ao Semrush e Ahrefs. Permite análise de palavras-chave, backlinks, concorrentes e mais.',
+  description: 'Ferramentas de analise e otimizacao SEO usando Open SEO. Analisa paginas, sugere melhorias, rastreia posicionamento e mais.',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        description: 'Ação a ser executada',
+        description: 'Acao a ser executada',
         enum: [
-          'analyze_site',       // Analisar site completo
-          'analyze_page',       // Analisar página específica
-          'keyword_research',   // Pesquisa de palavras-chave
-          'keyword_difficulty', // Dificuldade de palavra-chave
-          'backlink_analysis',  // Análise de backlinks
-          'competitor_analysis', // Análise de concorrentes
-          'site_audit',         // Auditoria de site
-          'rank_tracking',      // Acompanhamento de ranking
-          'content_analysis',   // Análise de conteúdo
-          'install',            // Instalar localmente
-          'start',              // Iniciar servidor
-          'stop',               // Parar servidor
-          'check_status',       // Verificar status
+          // Page Analysis
+          'analyze_page',        // Analisa uma pagina para problemas SEO
+          'bulk_analyze',        // Analisa varias paginas
+          'get_page_score',      // Obtem pontuacao SEO de uma pagina
+          
+          // Content Optimization
+          'optimize_content',    // Otimiza conteudo para SEO
+          'suggest_keywords',    // Sugere palavras-chave
+          'generate_metadata',   // Gera metadados otimizados
+          'analyze_readability', // Analisa legibilidade
+          
+          // Technical SEO
+          'check_technical',     // Verifica problemas tecnicos
+          'audit_site',          // Auditoria completa do site
+          'check_links',         // Verifica links quebrados
+          'check_mobile',        // Verifica compatibilidade mobile
+          'check_speed',         // Verifica velocidade de carregamento
+          
+          // Keyword Research
+          'keyword_research',    // Pesquisa de palavras-chave
+          'get_search_volume',   // Obtem volume de busca
+          'analyze_competition', // Analisa concorrencia
+          'find_opportunities',  // Encontra oportunidades de palavras-chave
+          
+          // Backlinks
+          'analyze_backlinks',   // Analisa backlinks
+          'check_domain_authority', // Verifica autoridade do dominio
+          'find_link_opportunities', // Encontra oportunidades de links
+          
+          // Ranking Tracking
+          'track_rankings',      // Rastreia posicionamento
+          'get_rankings',        // Obtem posicionamentos atuais
+          'compare_rankings',    // Compara posicionamentos no tempo
+          
+          // Site Management
+          'add_site',            // Adiciona um site para monitoramento
+          'update_site',          // Atualiza configuracoes do site
+          'list_sites',           // Lista sites monitorados
+          'delete_site',          // Remove um site
+          
+          // Utilities
+          'get_health',          // Verifica health do servico
+          'get_stats',           // Obtem estatisticas
         ],
         required: true,
       },
       
-      // Parâmetros de análise
+      // Page parameters
       url: {
         type: 'string',
-        description: 'URL do site ou página a ser analisada',
+        description: 'URL da pagina para analise',
       },
+      urls: {
+        type: 'array',
+        description: 'Lista de URLs para analise em batch',
+        items: { type: 'string' },
+      },
+      html: {
+        type: 'string',
+        description: 'HTML da pagina (alternativa ao URL)',
+      },
+      
+      // Content parameters
+      content: {
+        type: 'string',
+        description: 'Conteudo para otimizar',
+      },
+      target_keywords: {
+        type: 'array',
+        description: 'Palavras-chave alvo',
+        items: { type: 'string' },
+      },
+      title: {
+        type: 'string',
+        description: 'Titulo da pagina',
+      },
+      description: {
+        type: 'string',
+        description: 'Descricao da pagina',
+      },
+      
+      // Site parameters
+      site_id: {
+        type: 'string',
+        description: 'ID do site',
+      },
+      site_url: {
+        type: 'string',
+        description: 'URL base do site',
+      },
+      site_name: {
+        type: 'string',
+        description: 'Nome do site',
+      },
+      
+      // Keyword parameters
       keyword: {
         type: 'string',
-        description: 'Palavra-chave para pesquisa',
+        description: 'Palavra-chave para pesquisar',
       },
       keywords: {
         type: 'array',
-        description: 'Lista de palavras-chave para análise',
+        description: 'Lista de palavras-chave',
         items: { type: 'string' },
       },
-      
-      // Filtros
       country: {
         type: 'string',
-        description: 'País para análise (código ISO)',
-        default: 'BR',
+        description: 'Pais para pesquisa de volume (ISO code)',
+        default: 'US',
       },
       language: {
         type: 'string',
-        description: 'Idioma para análise',
-        default: 'pt-BR',
+        description: 'Idioma para analise',
+        default: 'en',
       },
       
-      // Análise de conteúdo
-      content: {
+      // Tracking parameters
+      start_date: {
         type: 'string',
-        description: 'Conteúdo para análise (HTML ou texto)',
+        description: 'Data de inicio para rastreamento (ISO date)',
+      },
+      end_date: {
+        type: 'string',
+        description: 'Data de termino para rastreamento (ISO date)',
       },
       
-      // Concorrentes
-      competitors: {
-        type: 'array',
-        description: 'Lista de URLs de concorrentes',
-        items: { type: 'string' },
-      },
-      
-      // Configuração de servidor
-      port: {
+      // Filter parameters
+      limit: {
         type: 'number',
-        description: 'Porta do servidor',
-        default: 8080,
+        description: 'Limite de resultados',
+        default: 10,
       },
-      install_path: {
-        type: 'string',
-        description: 'Caminho para instalação',
-        default: 'external/open-seo',
+      page: {
+        type: 'number',
+        description: 'Pagina de resultados',
+        default: 1,
       },
       
-      // Output
-      output_path: {
+      // Optimization parameters
+      content_length: {
         type: 'string',
-        description: 'Caminho para salvar relatório',
+        description: 'Tamanho do conteudo',
+        enum: ['short', 'medium', 'long'],
+      },
+      content_type: {
+        type: 'string',
+        description: 'Tipo do conteudo',
+        enum: ['blog', 'product', 'landing', 'article', 'page'],
       },
     },
     required: ['action'],
@@ -111,766 +177,577 @@ export default {
 
   async execute(params) {
     const { action } = params;
-    const baseUrl = process.env.OPEN_SEO_URL || 'http://localhost:8080';
+    const openSeoUrl = process.env.OPEN_SEO_URL || 'http://localhost:8080';
     const apiKey = process.env.OPEN_SEO_API_KEY;
 
+    if (!apiKey && action !== 'get_health' && action !== 'get_stats') {
+      return {
+        error: 'OPEN_SEO_API_KEY nao configurado no .env. Configure sua chave API do Open SEO.',
+        instructions: '1. Obtenha sua chave no painel do Open SEO\n2. Adicione ao .env: OPEN_SEO_API_KEY=sua_chave_aqui\n3. Configure OPEN_SEO_URL se nao for localhost',
+      };
+    }
+
     try {
+      let apiUrl = '';
+      let method = 'GET';
+      let payload = {};
+
+      // Extrai parametros especificos
+      const {
+        url, urls, html,
+        content, target_keywords, title, description,
+        site_id, site_url, site_name,
+        keyword, keywords, country = 'US', language = 'en',
+        start_date, end_date,
+        limit = 10, page = 1,
+        content_length, content_type,
+      } = params;
+
       switch (action) {
-        case 'analyze_site':
-          return await analyzeSite(params, apiKey, baseUrl);
-
+        // ==================== PAGE ANALYSIS ====================
         case 'analyze_page':
-          return await analyzePage(params, apiKey, baseUrl);
+          if (!url && !html) return { error: 'Informe url ou html para analise.' };
+          apiUrl = `${openSeoUrl}/api/v1/analyze`;
+          method = 'POST';
+          payload = { url, html };
+          break;
 
+        case 'bulk_analyze':
+          if (!urls || urls.length === 0) return { error: 'Informe urls (array) para analise em batch.' };
+          apiUrl = `${openSeoUrl}/api/v1/analyze/bulk`;
+          method = 'POST';
+          payload = { urls };
+          break;
+
+        case 'get_page_score':
+          if (!url) return { error: 'Informe url para obter pontuacao.' };
+          apiUrl = `${openSeoUrl}/api/v1/score?url=${encodeURIComponent(url)}`;
+          break;
+
+        // ==================== CONTENT OPTIMIZATION ====================
+        case 'optimize_content':
+          if (!content) return { error: 'Informe content para otimizar.' };
+          apiUrl = `${openSeoUrl}/api/v1/optimize`;
+          method = 'POST';
+          payload = {
+            content,
+            keywords: target_keywords,
+            title,
+            description,
+            content_length,
+            content_type,
+          };
+          break;
+
+        case 'suggest_keywords':
+          if (!content) return { error: 'Informe content para sugerir palavras-chave.' };
+          apiUrl = `${openSeoUrl}/api/v1/keywords/suggest`;
+          method = 'POST';
+          payload = {
+            content,
+            title,
+            limit: limit * 5, // Padrao: sugerir mais palavras
+          };
+          break;
+
+        case 'generate_metadata':
+          if (!content) return { error: 'Informe content para gerar metadados.' };
+          apiUrl = `${openSeoUrl}/api/v1/metadata/generate`;
+          method = 'POST';
+          payload = {
+            content,
+            target_keywords,
+            title,
+            description,
+          };
+          break;
+
+        case 'analyze_readability':
+          if (!content && !url) return { error: 'Informe content ou url para analise.' };
+          apiUrl = `${openSeoUrl}/api/v1/readability`;
+          method = 'POST';
+          payload = { content, url };
+          break;
+
+        // ==================== TECHNICAL SEO ====================
+        case 'check_technical':
+          if (!url) return { error: 'Informe url para verificacao tecnica.' };
+          apiUrl = `${openSeoUrl}/api/v1/technical?url=${encodeURIComponent(url)}`;
+          break;
+
+        case 'audit_site':
+          if (!site_url) return { error: 'Informe site_url para auditoria.' };
+          apiUrl = `${openSeoUrl}/api/v1/audit`;
+          method = 'POST';
+          payload = { url: site_url };
+          break;
+
+        case 'check_links':
+          if (!url) return { error: 'Informe url para verificar links.' };
+          apiUrl = `${openSeoUrl}/api/v1/links/check?url=${encodeURIComponent(url)}`;
+          break;
+
+        case 'check_mobile':
+          if (!url) return { error: 'Informe url para verificar compatibilidade mobile.' };
+          apiUrl = `${openSeoUrl}/api/v1/mobile?url=${encodeURIComponent(url)}`;
+          break;
+
+        case 'check_speed':
+          if (!url) return { error: 'Informe url para verificar velocidade.' };
+          apiUrl = `${openSeoUrl}/api/v1/speed?url=${encodeURIComponent(url)}`;
+          break;
+
+        // ==================== KEYWORD RESEARCH ====================
         case 'keyword_research':
-          return await keywordResearch(params, apiKey, baseUrl);
+          if (!keyword) return { error: 'Informe keyword para pesquisa.' };
+          apiUrl = `${openSeoUrl}/api/v1/keywords/research`;
+          method = 'POST';
+          payload = {
+            keyword,
+            country,
+            language,
+            limit,
+          };
+          break;
 
-        case 'keyword_difficulty':
-          return await keywordDifficulty(params, apiKey, baseUrl);
+        case 'get_search_volume':
+          if (!keywords || keywords.length === 0) return { error: 'Informe keywords (array) para obter volume.' };
+          apiUrl = `${openSeoUrl}/api/v1/keywords/volume`;
+          method = 'POST';
+          payload = {
+            keywords,
+            country,
+            language,
+          };
+          break;
 
-        case 'backlink_analysis':
-          return await backlinkAnalysis(params, apiKey, baseUrl);
+        case 'analyze_competition':
+          if (!keyword) return { error: 'Informe keyword para analise de concorrencia.' };
+          apiUrl = `${openSeoUrl}/api/v1/keywords/competition`;
+          method = 'POST';
+          payload = {
+            keyword,
+            country,
+            limit,
+          };
+          break;
 
-        case 'competitor_analysis':
-          return await competitorAnalysis(params, apiKey, baseUrl);
+        case 'find_opportunities':
+          if (!site_url) return { error: 'Informe site_url para encontrar oportunidades.' };
+          apiUrl = `${openSeoUrl}/api/v1/keywords/opportunities`;
+          method = 'POST';
+          payload = {
+            url: site_url,
+            limit,
+          };
+          break;
 
-        case 'site_audit':
-          return await siteAudit(params, apiKey, baseUrl);
+        // ==================== BACKLINKS ====================
+        case 'analyze_backlinks':
+          if (!site_url) return { error: 'Informe site_url para analise de backlinks.' };
+          apiUrl = `${openSeoUrl}/api/v1/backlinks?url=${encodeURIComponent(site_url)}`;
+          break;
 
-        case 'rank_tracking':
-          return await rankTracking(params, apiKey, baseUrl);
+        case 'check_domain_authority':
+          if (!site_url) return { error: 'Informe site_url para verificar autoridade.' };
+          apiUrl = `${openSeoUrl}/api/v1/authority?url=${encodeURIComponent(site_url)}`;
+          break;
 
-        case 'content_analysis':
-          return await contentAnalysis(params, apiKey, baseUrl);
+        case 'find_link_opportunities':
+          if (!site_url) return { error: 'Informe site_url para encontrar oportunidades de links.' };
+          apiUrl = `${openSeoUrl}/api/v1/backlinks/opportunities?url=${encodeURIComponent(site_url)}`;
+          if (limit) apiUrl += `&limit=${limit}`;
+          break;
 
-        case 'install':
-          return await installOpenSeo(params);
+        // ==================== RANKING TRACKING ====================
+        case 'track_rankings':
+          if (!site_id || !keywords) return { error: 'Informe site_id e keywords para rastrear.' };
+          apiUrl = `${openSeoUrl}/api/v1/rankings/track`;
+          method = 'POST';
+          payload = {
+            site_id,
+            keywords,
+            country,
+            start_date,
+            end_date,
+          };
+          break;
 
-        case 'start':
-          return await startOpenSeo(params);
+        case 'get_rankings':
+          if (!site_id) return { error: 'Informe site_id para obter posicionamentos.' };
+          apiUrl = `${openSeoUrl}/api/v1/rankings?site_id=${site_id}`;
+          if (start_date) apiUrl += `&start_date=${start_date}`;
+          if (end_date) apiUrl += `&end_date=${end_date}`;
+          if (limit) apiUrl += `&limit=${limit}`;
+          if (page) apiUrl += `&page=${page}`;
+          break;
 
-        case 'stop':
-          return await stopOpenSeo();
+        case 'compare_rankings':
+          if (!site_id) return { error: 'Informe site_id para comparar posicionamentos.' };
+          apiUrl = `${openSeoUrl}/api/v1/rankings/compare?site_id=${site_id}`;
+          if (start_date) apiUrl += `&start_date=${start_date}`;
+          if (end_date) apiUrl += `&end_date=${end_date}`;
+          break;
 
-        case 'check_status':
-          return await checkOpenSeoStatus(baseUrl);
+        // ==================== SITE MANAGEMENT ====================
+        case 'add_site':
+          if (!site_url) return { error: 'Informe site_url para adicionar site.' };
+          apiUrl = `${openSeoUrl}/api/v1/sites`;
+          method = 'POST';
+          payload = {
+            url: site_url,
+            name: site_name,
+            country,
+            language,
+          };
+          break;
+
+        case 'update_site':
+          if (!site_id) return { error: 'Informe site_id para atualizar.' };
+          apiUrl = `${openSeoUrl}/api/v1/sites/${site_id}`;
+          method = 'PATCH';
+          payload = {
+            name: site_name,
+            url: site_url,
+            country,
+            language,
+          };
+          break;
+
+        case 'list_sites':
+          apiUrl = `${openSeoUrl}/api/v1/sites`;
+          if (limit) apiUrl += `?limit=${limit}`;
+          if (page) apiUrl += `${apiUrl.includes('?') ? '&' : '?'}page=${page}`;
+          break;
+
+        case 'delete_site':
+          if (!site_id) return { error: 'Informe site_id para remover.' };
+          apiUrl = `${openSeoUrl}/api/v1/sites/${site_id}`;
+          method = 'DELETE';
+          break;
+
+        // ==================== UTILITIES ====================
+        case 'get_health':
+          apiUrl = `${openSeoUrl}/health`;
+          break;
+
+        case 'get_stats':
+          apiUrl = `${openSeoUrl}/api/v1/stats`;
+          break;
 
         default:
-          return { error: `Ação desconhecida: ${action}` };
+          return { error: `Acao desconhecida: ${action}` };
       }
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'SamuelAI/1.0',
+      };
+
+      if (apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      }
+
+      const response = await fetch(apiUrl, {
+        method,
+        headers,
+        body: method !== 'GET' ? JSON.stringify(payload) : null,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        let errorMsg = `Erro na API do Open SEO: ${response.status}`;
+        
+        try {
+          const errorData = JSON.parse(errorText);
+          errorMsg = errorData.message || errorData.error || errorMsg;
+        } catch (e) {
+          errorMsg = errorText || errorMsg;
+        }
+
+        return {
+          error: errorMsg,
+          status: response.status,
+        };
+      }
+
+      const data = await response.json();
+
+      // Formatar resposta com base na acao
+      return formatOpenSeoResponse(action, data);
+
     } catch (err) {
       return {
-        error: `Não foi possível executar ação no Open SEO: ${err.message}`,
+        error: `Nao foi possivel executar acao no Open SEO: ${err.message}`,
         action,
-        url: baseUrl,
-        instructions: '1. Instale localmente: action: "install"
-2. Inicie o servidor: action: "start"
-3. Verifique status: action: "check_status"',
+        url: process.env.OPEN_SEO_URL,
+        instructions: '1. Inicie o Open SEO: npm run start\n2. Configure no .env: OPEN_SEO_URL=http://localhost:8080\n3. Obtenha OPEN_SEO_API_KEY no painel de administracao',
       };
     }
   },
 };
 
 /**
- * Analisa um site completo
+ * Formata a resposta com base na acao
  */
-async function analyzeSite(params, apiKey, baseUrl) {
-  const { url, country = 'BR', language = 'pt-BR', output_path } = params;
-
-  if (!url) {
-    return { error: 'url é obrigatório para action: "analyze_site"' };
-  }
-
-  const payload = {
-    url,
-    country,
-    language,
-    analysis_type: 'full',
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/analyze/site`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao analisar site: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  // Salvar relatório se solicitado
-  if (output_path) {
-    saveReport(data, output_path);
-  }
-
-  return {
-    success: true,
-    url,
-    domain: data.domain,
-    authority_score: data.authority_score,
-    traffic_estimate: data.traffic_estimate,
-    backlinks: data.backlinks,
-    referring_domains: data.referring_domains,
-    top_keywords: data.top_keywords,
-    issues: data.issues,
-    recommendations: data.recommendations,
-    message: `Análise do site ${url} concluída!`,
-  };
-}
-
-/**
- * Analisa uma página específica
- */
-async function analyzePage(params, apiKey, baseUrl) {
-  const { url, keyword, country = 'BR', language = 'pt-BR' } = params;
-
-  if (!url) {
-    return { error: 'url é obrigatório para action: "analyze_page"' };
-  }
-
-  const payload = {
-    url,
-    country,
-    language,
-    target_keyword: keyword,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/analyze/page`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao analisar página: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    url,
-    title: data.title,
-    meta_description: data.meta_description,
-    headings: data.headings,
-    content_length: data.content_length,
-    keyword_density: data.keyword_density,
-    readability_score: data.readability_score,
-    seo_score: data.seo_score,
-    issues: data.issues,
-    recommendations: data.recommendations,
-    message: `Análise da página ${url} concluída!`,
-  };
-}
-
-/**
- * Pesquisa de palavras-chave
- */
-async function keywordResearch(params, apiKey, baseUrl) {
-  const { keyword, keywords, country = 'BR', language = 'pt-BR', competitors } = params;
-
-  if (!keyword && (!keywords || keywords.length === 0)) {
-    return { error: 'Informe keyword ou keywords para pesquisa' };
-  }
-
-  const payload = {
-    keywords: keyword ? [keyword, ...(keywords || [])] : keywords,
-    country,
-    language,
-    competitors,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/keywords/research`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro na pesquisa de palavras-chave: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    keywords: data.keywords || [],
-    total_results: data.total_results || 0,
-    message: `${data.keywords?.length || 0} resultados de palavras-chave encontradas`,
-  };
-}
-
-/**
- * Dificuldade de palavra-chave
- */
-async function keywordDifficulty(params, apiKey, baseUrl) {
-  const { keyword, country = 'BR' } = params;
-
-  if (!keyword) {
-    return { error: 'keyword é obrigatório para action: "keyword_difficulty"' };
-  }
-
-  const payload = {
-    keyword,
-    country,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/keywords/difficulty`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro ao verificar dificuldade: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    keyword,
-    difficulty_score: data.difficulty_score,
-    competition: data.competition,
-    search_volume: data.search_volume,
-    cpc: data.cpc,
-    difficulty_level: data.difficulty_level,
-    recommendation: data.recommendation,
-  };
-}
-
-/**
- * Análise de backlinks
- */
-async function backlinkAnalysis(params, apiKey, baseUrl) {
-  const { url, country = 'BR' } = params;
-
-  if (!url) {
-    return { error: 'url é obrigatório para action: "backlink_analysis"' };
-  }
-
-  const payload = {
-    url,
-    country,
-    limit: 100,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/backlinks/analyze`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro na análise de backlinks: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    url,
-    total_backlinks: data.total_backlinks,
-    referring_domains: data.referring_domains,
-    backlinks: data.backlinks || [],
-    anchor_texts: data.anchor_texts,
-    domain_authority: data.domain_authority,
-    spam_score: data.spam_score,
-    message: `Análise de backlinks para ${url} concluída!`,
-  };
-}
-
-/**
- * Análise de concorrentes
- */
-async function competitorAnalysis(params, apiKey, baseUrl) {
-  const { url, competitors = [], country = 'BR' } = params;
-
-  if (!url && competitors.length === 0) {
-    return { error: 'Informe url ou competitors para análise' };
-  }
-
-  const payload = {
-    site_url: url,
-    competitors,
-    country,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/competitors/analyze`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro na análise de concorrentes: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    site_url: url,
-    competitors: data.competitors || [],
-    comparison: data.comparison,
-    opportunities: data.opportunities,
-    gaps: data.gaps,
-    message: `Análise de concorrentes concluída!`,
-  };
-}
-
-/**
- * Auditoria de site
- */
-async function siteAudit(params, apiKey, baseUrl) {
-  const { url, output_path } = params;
-
-  if (!url) {
-    return { error: 'url é obrigatório para action: "site_audit"' };
-  }
-
-  const payload = {
-    url,
-    audit_type: 'full',
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/audit/site`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro na auditoria: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  // Salvar relatório se solicitado
-  if (output_path) {
-    saveReport(data, output_path);
-  }
-
-  return {
-    success: true,
-    url,
-    score: data.score,
-    total_issues: data.total_issues,
-    critical_issues: data.critical_issues,
-    warnings: data.warnings,
-    notices: data.notices,
-    categories: data.categories,
-    recommendations: data.recommendations,
-    message: `Auditoria do site ${url} concluída! Score: ${data.score}/100`,
-  };
-}
-
-/**
- * Acompanhamento de ranking
- */
-async function rankTracking(params, apiKey, baseUrl) {
-  const { url, keywords, country = 'BR' } = params;
-
-  if (!url || !keywords || keywords.length === 0) {
-    return { error: 'Informe url e keywords para acompanhamento' };
-  }
-
-  const payload = {
-    site_url: url,
-    keywords,
-    country,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/ranking/track`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro no acompanhamento: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    site_url: url,
-    keywords: data.keywords || [],
-    tracking_id: data.tracking_id,
-    message: `Acompanhamento de ${keywords.length} palavras-chave iniciado para ${url}`,
-  };
-}
-
-/**
- * Análise de conteúdo
- */
-async function contentAnalysis(params, apiKey, baseUrl) {
-  const { content, keyword, url, language = 'pt-BR' } = params;
-
-  if (!content && !url) {
-    return { error: 'Informe content ou url para análise' };
-  }
-
-  const payload = {
-    content,
-    url,
-    target_keyword: keyword,
-    language,
-  };
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'SamuelAI/1.0',
-  };
-
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(`${baseUrl}/api/v1/content/analyze`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    return {
-      error: `Erro na análise de conteúdo: ${response.status}`,
-      details: errorText,
-    };
-  }
-
-  const data = await response.json();
-
-  return {
-    success: true,
-    content_length: data.content_length,
-    readability_score: data.readability_score,
-    keyword_usage: data.keyword_usage,
-    seo_optimization: data.seo_optimization,
-    suggestions: data.suggestions,
-    sentiment: data.sentiment,
-    entities: data.entities,
-    message: 'Análise de conteúdo concluída!',
-  };
-}
-
-/**
- * Instala Open SEO localmente
- */
-async function installOpenSeo(params) {
-  const installPath = params.install_path || join(process.cwd(), 'external/open-seo');
-
-  // Verificar se já está instalado
-  if (existsSync(join(installPath, 'package.json'))) {
-    return {
-      success: true,
-      message: 'Open SEO já está instalado!',
-      path: installPath,
-      next_steps: [
-        '1. Inicie o servidor: action: "start"',
-        '2. Acesse http://localhost:8080',
-        '3. Use action: "analyze_site" para analisar um site',
-      ],
-    };
-  }
-
-  // Criar diretório
-  if (!existsSync(installPath)) {
-    mkdirSync(installPath, { recursive: true });
-  }
-
-  // Clonar repositório
-  const cloneResult = await execAsync('git clone https://github.com/every-app/open-seo.git .', {
-    cwd: installPath,
-    encoding: 'utf8',
-  });
-
-  if (cloneResult.stderr && !cloneResult.stderr.includes('already exists')) {
-    throw new Error(`Falha ao clonar repositório: ${cloneResult.stderr}`);
-  }
-
-  // Instalar dependências
-  const installResult = await execAsync('npm install', {
-    cwd: installPath,
-    encoding: 'utf8',
-  });
-
-  if (installResult.stderr && !installResult.stderr.includes('added')) {
-    console.warn('Aviso durante instalação:', installResult.stderr);
-  }
-
-  return {
-    success: true,
-    message: 'Open SEO instalado com sucesso!',
-    path: installPath,
-    next_steps: [
-      '1. Configure .env no diretório do projeto',
-      '2. Inicie o servidor: action: "start" ou npm run dev',
-      '3. Acesse http://localhost:8080',
-    ],
-  };
-}
-
-/**
- * Inicia Open SEO
- */
-async function startOpenSeo(params) {
-  const installPath = params.install_path || join(process.cwd(), 'external/open-seo');
-  const port = params.port || 8080;
-
-  if (!existsSync(join(installPath, 'package.json'))) {
-    return {
-      error: 'Open SEO não está instalado. Use action: "install" primeiro.',
-      path: installPath,
-    };
-  }
-
-  // Verificar se já está rodando
-  try {
-    const status = await checkOpenSeoStatus(`http://localhost:${port}`);
-    if (status.success && status.running) {
-      return {
-        success: true,
-        message: 'Open SEO já está rodando!',
-        url: `http://localhost:${port}`,
-        port,
-      };
+function formatOpenSeoResponse(action, data) {
+  const defaultResponse = { success: true, data };
+
+  // Page Analysis
+  if (action.includes('analyze') || action.includes('score')) {
+    switch (action) {
+      case 'analyze_page':
+        return {
+          ...defaultResponse,
+          issues: data.issues || [],
+          warnings: data.warnings || [],
+          score: data.score || data.overall_score,
+          seo_score: data.seo_score,
+          readability_score: data.readability_score,
+          message: `Analise concluida. Pontuacao SEO: ${data.score || data.overall_score || 'N/A'}/100`,
+        };
+      case 'bulk_analyze':
+        return {
+          ...defaultResponse,
+          results: data.results || data,
+          average_score: data.average_score,
+          count: data.count || data.length || 0,
+        };
+      case 'get_page_score':
+        return {
+          ...defaultResponse,
+          score: data.score,
+          breakdown: data.breakdown,
+          recommendations: data.recommendations,
+          message: `Pontuacao SEO: ${data.score}/100`,
+        };
     }
-  } catch (err) {
-    // Ignorar erro, pode não estar rodando
   }
 
-  // Iniciar em segundo plano
-  const npmProcess = spawn('npm', ['run', 'dev'], {
-    cwd: installPath,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      PORT: port.toString(),
-    },
-  });
-
-  // Capturar saída para logging
-  npmProcess.stdout.on('data', (data) => {
-    console.log(`[OpenSEO] ${data.toString()}`);
-  });
-
-  npmProcess.stderr.on('data', (data) => {
-    console.error(`[OpenSEO Error] ${data.toString()}`);
-  });
-
-  // Aguardar um pouco para verificar se subiu
-  await new Promise(resolve => setTimeout(resolve, 8000));
-
-  // Verificar se está rodando
-  try {
-    const status = await checkOpenSeoStatus(`http://localhost:${port}`);
-    if (status.success && status.running) {
-      // Salvar PID para poder parar depois
-      global.openSeoProcess = npmProcess;
-
-      return {
-        success: true,
-        message: 'Open SEO iniciado com sucesso!',
-        url: `http://localhost:${port}`,
-        pid: npmProcess.pid,
-        port,
-      };
+  // Content Optimization
+  if (action.includes('optimize') || action.includes('keywords') || action.includes('metadata') || action.includes('readability')) {
+    switch (action) {
+      case 'optimize_content':
+        return {
+          ...defaultResponse,
+          optimized_content: data.content,
+          improvements: data.improvements,
+          score: data.score,
+          message: 'Conteudo otimizado com sucesso!',
+        };
+      case 'suggest_keywords':
+        return {
+          ...defaultResponse,
+          keywords: data.keywords || [],
+          primary: data.primary,
+          secondary: data.secondary,
+          count: data.count || data.length || 0,
+        };
+      case 'generate_metadata':
+        return {
+          ...defaultResponse,
+          title: data.title,
+          description: data.description,
+          tags: data.tags,
+          message: 'Metadados gerados com sucesso!',
+        };
+      case 'analyze_readability':
+        return {
+          ...defaultResponse,
+          score: data.score,
+          level: data.level,
+          issues: data.issues,
+          suggestions: data.suggestions,
+          message: `Legibilidade: ${data.level} (Pontuacao: ${data.score}/100)`,
+        };
     }
-  } catch (err) {
-    npmProcess.kill();
-    throw new Error(`Falha ao iniciar Open SEO: ${err.message}`);
   }
 
-  npmProcess.kill();
-  throw new Error('Open SEO não respondeu após iniciar. Verifique os logs.');
-}
-
-/**
- * Para Open SEO
- */
-async function stopOpenSeo() {
-  if (global.openSeoProcess) {
-    global.openSeoProcess.kill();
-    global.openSeoProcess = null;
-
-    return {
-      success: true,
-      message: 'Open SEO parado com sucesso!',
-    };
-  }
-
-  // Tentar matar processo pela porta
-  try {
-    const { stdout } = await execAsync(`lsof -i :8080`, { encoding: 'utf8' });
-    const match = stdout.match(/(\d+)/);
-    if (match) {
-      const pid = match[1];
-      await execAsync(`kill ${pid}`, { encoding: 'utf8' });
-      return {
-        success: true,
-        message: `Processo ${pid} parado!`,
-      };
+  // Technical SEO
+  if (action.includes('technical') || action.includes('audit') || action.includes('links') || action.includes('mobile') || action.includes('speed')) {
+    switch (action) {
+      case 'check_technical':
+        return {
+          ...defaultResponse,
+          issues: data.issues || [],
+          warnings: data.warnings || [],
+          errors: data.errors || [],
+          passed: data.passed || [],
+          message: `Verificacao tecnica concluida. ${data.issues?.length || 0} problemas encontrado(s).`,
+        };
+      case 'audit_site':
+        return {
+          ...defaultResponse,
+          pages: data.pages || [],
+          issues: data.issues || [],
+          statistics: data.statistics,
+          message: 'Auditoria concluida!',
+        };
+      case 'check_links':
+        return {
+          ...defaultResponse,
+          broken_links: data.broken || [],
+          total_links: data.total,
+          valid_links: data.valid || [],
+          message: `Verificacao de links concluida. ${data.broken?.length || 0} links quebrados encontrado(s).`,
+        };
+      case 'check_mobile':
+        return {
+          ...defaultResponse,
+          is_mobile_friendly: data.mobile_friendly,
+          issues: data.issues || [],
+          score: data.score,
+          message: data.mobile_friendly ? 'Site compativel com mobile!' : 'Problemas de compatibilidade encontrados.',
+        };
+      case 'check_speed':
+        return {
+          ...defaultResponse,
+          speed_score: data.score,
+          metrics: data.metrics,
+          suggestions: data.suggestions,
+          message: `Velocidade: ${data.score}/100`,
+        };
     }
-  } catch (err) {
-    // Ignorar se não achar processo
   }
 
-  return {
-    success: true,
-    message: 'Nenhum processo do Open SEO encontrado para parar.',
-  };
-}
+  // Keyword Research
+  if (action.includes('keyword') || action.includes('competition') || action.includes('opportunities')) {
+    switch (action) {
+      case 'keyword_research':
+        return {
+          ...defaultResponse,
+          keyword: data.keyword,
+          search_volume: data.volume,
+          difficulty: data.difficulty,
+          competition: data.competition,
+          suggestions: data.suggestions || [],
+          message: `Pesquisa para "${data.keyword}": Volume ${data.volume || 0}, Dificuldade ${data.difficulty || 0}/100`,
+        };
+      case 'get_search_volume':
+        return {
+          ...defaultResponse,
+          results: data.results || data,
+          count: data.count || data.length || 0,
+        };
+      case 'analyze_competition':
+        return {
+          ...defaultResponse,
+          competitors: data.competitors || [],
+          analysis: data.analysis,
+          message: `Analise de concorrencia para "${data.keyword}"`,
+        };
+      case 'find_opportunities':
+        return {
+          ...defaultResponse,
+          opportunities: data.opportunities || [],
+          count: data.count || data.length || 0,
+          message: `${data.count || data.length || 0} oportunidades encontradas!`,
+        };
+    }
+  }
 
-/**
- * Verifica status do Open SEO
- */
-async function checkOpenSeoStatus(url) {
-  try {
-    const response = await fetch(`${url}/api/v1/health`, { timeout: 3000 });
-    if (response.ok) {
-      const data = await response.json();
+  // Backlinks
+  if (action.includes('backlinks') || action.includes('authority')) {
+    switch (action) {
+      case 'analyze_backlinks':
+        return {
+          ...defaultResponse,
+          backlinks: data.backlinks || [],
+          total: data.total,
+          domains: data.domains || [],
+          authority_score: data.authority,
+          message: `Analise de backlinks concluida. ${data.total || 0} backlinks encontrado(s).`,
+        };
+      case 'check_domain_authority':
+        return {
+          ...defaultResponse,
+          authority: data.authority,
+          score: data.score,
+          metrics: data.metrics,
+          message: `Autoridade do dominio: ${data.authority || data.score || 'N/A'}`,
+        };
+      case 'find_link_opportunities':
+        return {
+          ...defaultResponse,
+          opportunities: data.opportunities || [],
+          count: data.count || data.length || 0,
+        };
+    }
+  }
+
+  // Ranking Tracking
+  if (action.includes('rankings') || action.includes('track')) {
+    switch (action) {
+      case 'track_rankings':
+        return {
+          ...defaultResponse,
+          tracking_id: data.id,
+          message: 'Rastreamento de posicionamento iniciado!',
+        };
+      case 'get_rankings':
+        return {
+          ...defaultResponse,
+          rankings: data.rankings || data,
+          site_id: data.site_id,
+          count: data.count || data.length || 0,
+        };
+      case 'compare_rankings':
+        return {
+          ...defaultResponse,
+          comparison: data.comparison,
+          changes: data.changes,
+          message: 'Comparacao de posicionamentos concluida.',
+        };
+    }
+  }
+
+  // Site Management
+  if (action.includes('site')) {
+    switch (action) {
+      case 'add_site':
+        return {
+          ...defaultResponse,
+          site: data,
+          site_id: data.id,
+          message: 'Site adicionado para monitoramento!',
+        };
+      case 'update_site':
+        return {
+          ...defaultResponse,
+          site: data,
+          message: 'Site atualizado com sucesso!',
+        };
+      case 'list_sites':
+        return {
+          ...defaultResponse,
+          sites: data.sites || data,
+          count: data.count || data.length || 0,
+        };
+      case 'delete_site':
+        return {
+          ...defaultResponse,
+          message: 'Site removido do monitoramento!',
+        };
+    }
+  }
+
+  // Utilities
+  switch (action) {
+    case 'get_health':
       return {
-        success: true,
-        running: true,
-        status: data.status || 'healthy',
+        ...defaultResponse,
+        status: data.status,
         version: data.version,
-        url,
+        uptime: data.uptime,
+        message: 'Servico Open SEO esta funcionando corretamente.',
       };
-    }
-  } catch (err) {
-    return {
-      success: false,
-      running: false,
-      error: err.message,
-      url,
-    };
-  }
-}
-
-/**
- * Salva relatório em arquivo
- */
-function saveReport(data, outputPath) {
-  try {
-    const outputDir = outputPath.replace(/\\[^\\]*$/, '');
-    if (!existsSync(outputDir)) {
-      mkdirSync(outputDir, { recursive: true });
-    }
-
-    writeFileSync(outputPath, JSON.stringify(data, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.warn('Não foi possível salvar relatório:', err.message);
-    return false;
+    case 'get_stats':
+      return {
+        ...defaultResponse,
+        stats: data,
+        message: 'Estatisticas carregadas com sucesso!',
+      };
+    default:
+      return defaultResponse;
   }
 }

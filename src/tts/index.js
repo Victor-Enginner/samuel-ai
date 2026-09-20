@@ -255,11 +255,26 @@ export function cleanTextForTTS(text) {
     .slice(0, 600);
 }
 
+// ─── Cache de síntese (hash de texto+voz → arquivo) ─────────────────────────
+// Frases repetidas ("Tarefa concluída", saudações, confirmações) voltam a 0ms.
+import { createHash } from 'crypto';
+const _ttsCache = new Map();      // cacheKey → path do wav existente
+const TTS_CACHE_MAX = 128;        // LRU simples
+
 export async function generateTTS(text, voice = null) {
   const id    = (voice || process.env.TTS_VOICE || 'faber').toLowerCase();
   const clean = cleanTextForTTS(text);
 
   if (!clean) return null;
+
+  // Cache hit: mesmo texto + mesma voz → reaproveita o arquivo já sintetizado
+  const cacheKey = createHash('sha1').update(`${id}::${clean}`).digest('hex');
+  const cached   = _ttsCache.get(cacheKey);
+  if (cached && existsSync(cached)) {
+    // re-agenda a limpeza (o arquivo continua "em uso")
+    setTimeout(() => { try { unlinkSync(cached); } catch { /**/ } }, 3 * 60 * 1000);
+    return cached;
+  }
 
   const isPiper = ['faber','cadu','jeff','edresson'].includes(id);
   const ext     = isPiper ? '.wav' : '.mp3';
@@ -276,6 +291,8 @@ export async function generateTTS(text, voice = null) {
   try {
     const finalPath = await _daemonSynth(clean, id, outFile);
     if (finalPath && existsSync(finalPath)) {
+      _ttsCache.set(cacheKey, finalPath);
+      if (_ttsCache.size > TTS_CACHE_MAX) _ttsCache.delete(_ttsCache.keys().next().value);
       setTimeout(() => { try { unlinkSync(finalPath); } catch { /**/ } }, 3 * 60 * 1000);
       return finalPath;
     }

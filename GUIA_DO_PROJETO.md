@@ -19,6 +19,7 @@
 12. [Stack Tecnológico Completo](#12-stack-tecnológico-completo)
 13. [Histórico de Decisões de Desenvolvimento](#13-histórico-de-decisões-de-desenvolvimento)
 14. [Como Estudar o Código](#14-como-estudar-o-código)
+15. [Novas Integrações (2026-09-17)](#15-novas-integrações-2026-09-17)
 
 ---
 
@@ -866,5 +867,68 @@ Cada componente foi escolhido para funcionar offline, no seu hardware, com latê
 
 ---
 
-*Guia gerado em 09/06/2026 — Samuel AI v1.0*
+## 15. NOVAS INTEGRACOES (2026-09-17)
+
+### 15.1 Proxy para Uncensored AI
+
+O Samuel AI agora suporta integracao com [https://uncensored.com/ai](https://uncensored.com/ai) atraves de um proxy local.
+
+**Arquitetura:**
+```
+Samuel AI → Proxy Local (porta 3000) → Uncensored AI (JWT autenticado)
+```
+
+**Componentes:**
+- `src/proxy/uncensored_ai_proxy.js` - Servidor proxy Express.js
+- `src/proxy/start_uncensored_proxy.bat` - Script de inicializacao
+- `src/tools/native/uncensored_ai.js` - Tool para interagir com o proxy
+- `docs/proxy/UNCENSORED_AI_PROXY_GUIDE.md` - Documentacao completa
+
+**Funcionalidades:**
+- Autenticacao automatica via JWT
+- Validacao de token e expiracao
+- Roteamento de requisicoes para a API do Uncensored AI
+- Suporte a chat, completacao e stream
+- Filtragem de modelos por tipo
+
+**Como usar:**
+1. Configure o token JWT no .env
+2. Inicie o proxy: `node src/proxy/uncensored_ai_proxy.js`
+3. Use a tool `uncensored_ai` no Samuel AI
+
+**Exemplo:**
+```javascript
+await toolExecutor.execute({
+  name: 'uncensored_ai',
+  params: { action: 'chat', messages: [{ role: 'user', content: 'Fale livremente' }] }
+});
+```
+
+### 15.2 YouTube Automation Agent
+
+Integracao completa com [YouTube Automation Agent](https://github.com/darkzOGx/youtube-automation-agent).
+
+**Tools:**
+- `youtube_agent_install` - Instalacao e configuracao
+- `youtube_agent_manage` - Gerenciamento de videos
+- `youtube_agent_analytics` - Analise de desempenho
+
+**Funcionalidades:** Criar videos, gerar conteudo, analisar metricas, agendar publicacoes.
+
+### 15.3 Novos Servicos
+
+- **PrimeIntellect AI Agent** (`prime_agent.js`)
+- **DeepSeek Harness** (`deepseek_harness.js`)
+- **Firecrawl Anydoc** (`anydoc.js`)
+- **Archify** (`archify.js`)
+
+### 15.4 Templates de Prompts
+
+**Arquivo:** `docs/prompts/PROMPT_TEMPLATES.md`
+
+Templates organizados para Samuel AI, CLI, Web e todos os novos servicos.
+
+---
+
+*Guia atualizado em 17/09/2026 — Samuel AI v1.1*
 *Para atualizar: peça ao Samuel "atualize o guia do projeto"*
