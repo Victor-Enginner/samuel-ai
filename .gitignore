@@ -1,9 +1,18 @@
 # Segredos — NUNCA no git
 .env
-data/
+
+# Dados locais (banco, TTS, modelos, relatórios do loop de evolução, estado do organizador…).
+# Exceção: bases curadas que o CÓDIGO precisa para funcionar.
+data/*
+!data/modelos_ia.json
+!data/apps_externas.json
 
 # Dependências
 node_modules/
+
+# Clones de terceiros (centenas de MB, cada um com seu próprio .git) — veja external/README.md para clonar
+external/*
+!external/README.md
 
 # Logs
 *.log
@@ -15,6 +24,9 @@ debug_*
 scratch_*
 *.pyc
 __pycache__/
+audit_screenshots/
+*.bak
+*.backup
 
 # Sistema
 .DS_Store

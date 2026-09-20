@@ -56,12 +56,26 @@
           <circle cx="10" cy="10" r="9"   stroke="currentColor" stroke-width="0.6" stroke-dasharray="2 2" opacity="0.35"/>
         </svg>
       </button>
+      <a class="icon-btn holo-open-icon" id="holoOpenBtn" href="/holo.html" title="Modo Holograma — robô 3D (ou diga: modo holograma)" style="text-decoration:none">HOLO</a>
+      <button class="icon-btn" id="historyBtn" title="Histórico de conversas">🕘</button>
       <a class="icon-btn" href="/status.html" target="_blank" rel="noopener" title="Dashboard de diagnóstico (abre em nova aba)" style="text-decoration:none">📊</a>
       <button class="icon-btn" id="clearChatBtn" title="Limpar conversa">CLR</button>
       <button class="icon-btn" id="fullscreenBtn" title="Tela Cheia [F11]">⛶</button>
       <button class="icon-btn" id="settingsBtn" title="Configurações">⚙</button>
     </div>
   </header>
+
+  <!-- Painel de histórico de sessões -->
+  <div class="history-panel" id="historyPanel">
+    <div class="history-panel-header">
+      <span>CONVERSAS ANTERIORES</span>
+      <button class="icon-btn" id="historyCloseBtn" title="Fechar">✕</button>
+    </div>
+    <div class="history-search-wrap">
+      <input type="text" id="historySearch" placeholder="Buscar em todas as conversas…" autocomplete="off" />
+    </div>
+    <div class="history-list" id="historyList"></div>
+  </div>
 
   <!-- Main -->
   <main class="main">
@@ -167,6 +181,7 @@
         </div>
 
       </div>
+      <button class="scroll-bottom-btn" id="scrollBottomBtn" title="Ir para o final" aria-label="Ir para a última mensagem">↓</button>
     </div>
   </main>
 
@@ -287,6 +302,53 @@
             <select id="micDeviceSelect" class="settings-select">
               <option value="-1">Padrão do sistema</option>
             </select>
+            <div class="settings-field">
+              <div class="settings-field-label">
+                <span>SENSIBILIDADE</span>
+                <span class="settings-field-value" id="micSensValue">1.0×</span>
+              </div>
+              <input type="range" id="micSensSlider" class="settings-slider" min="0.5" max="3" step="0.1" value="1" />
+              <div class="settings-field-hint">Amplifica o ganho do microfone na visualização do orb e na detecção de fala</div>
+            </div>
+            <label class="settings-toggle-row" style="margin-top:12px">
+              <div class="settings-toggle-info">
+                <span class="settings-toggle-label">Auto-enviar após silêncio</span>
+                <span class="settings-toggle-desc">Envia a fala automaticamente ~2s depois que você para de falar (sem teclar Enter)</span>
+              </div>
+              <div class="toggle-wrap">
+                <input type="checkbox" id="autoSendToggle" class="toggle-input">
+                <span class="toggle-slider"></span>
+              </div>
+            </label>
+            <label class="settings-toggle-row" style="margin-top:12px">
+              <div class="settings-toggle-info">
+                <span class="settings-toggle-label">🎙️ Voz contínua (duplex)</span>
+                <span class="settings-toggle-desc">Samuel ouve enquanto fala: envie só pausando, interrompa falando por cima. Backchannels ("mhm", "ahã") não interrompem.</span>
+              </div>
+              <div class="toggle-wrap">
+                <input type="checkbox" id="duplexToggle" class="toggle-input">
+                <span class="toggle-slider"></span>
+              </div>
+            </label>
+
+            <div id="duplexCalRows" style="display:none">
+              <div class="settings-field">
+                <div class="settings-field-label">
+                  <span>VELOCIDADE DO TURNO</span>
+                  <span class="settings-field-value" id="duplexTurnValue">0.7s</span>
+                </div>
+                <input type="range" id="duplexTurnSlider" class="settings-slider" min="400" max="2000" step="100" value="700" />
+                <div class="settings-field-hint">Pausa que encerra sua fala e envia. Menor = conversa mais fluida; maior = mais paciência com pensamentos longos.</div>
+              </div>
+              <div class="settings-field">
+                <div class="settings-field-label">
+                  <span>CONFIRMAÇÃO DE ENVIO</span>
+                  <span class="settings-field-value" id="duplexCloseValue">0.35s</span>
+                </div>
+                <input type="range" id="duplexCloseSlider" class="settings-slider" min="150" max="800" step="50" value="350" />
+                <div class="settings-field-hint">Espera extra após a pausa antes de enviar (dá tempo ao reconhecimento de voz de finalizar a última palavra).</div>
+              </div>
+            </div>
             <button class="settings-action-btn" style="margin-top:10px" onclick="openCalibrator()">
               🎙 Calibrar Microfone
             </button>
@@ -368,6 +430,22 @@
           </div>
 
           <div class="settings-section">
+            <div class="settings-section-title">VOZ NO MODO IMERSIVO</div>
+            <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:12px">
+              <span>Modo karaoke <span style="opacity:.6;font-size:12px">— resposta aparece palavra por palavra no orb</span></span>
+              <input type="checkbox" id="karaokeToggle" checked />
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">BARRA RÁPIDA</div>
+            <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:12px">
+              <span>Barra de ferramentas flutuante <span style="opacity:.6;font-size:12px">— atalhos arrastáveis acima do chat</span></span>
+              <input type="checkbox" id="quickBarToggle" checked />
+            </label>
+          </div>
+
+          <div class="settings-section">
             <div class="settings-section-title">FUNDO ANIMADO</div>
             <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:12px">
               <span>Universo de células vivas <span style="opacity:.6;font-size:12px">— partículas no fundo do chat</span></span>
@@ -437,14 +515,61 @@
     </div>
   </div>
 
+  <!-- Barra de ferramentas rápidas (flutuante, arrastável) -->
+  <div class="quick-bar" id="quickBar" data-visible="true">
+    <button class="quickbar-drag" id="quickBarDrag" title="Arrastar">⠿</button>
+    <button class="quickbar-btn" data-cmd="que horas são" title="Que horas são">⏰</button>
+    <button class="quickbar-btn" data-cmd="abre o youtube" title="Abrir YouTube">▶</button>
+    <button class="quickbar-btn" data-cmd="tira um screenshot" title="Screenshot">📷</button>
+    <button class="quickbar-btn" data-cmd="uso de cpu e ram" title="CPU e RAM">📊</button>
+    <button class="quickbar-btn" id="quickBarVoice" title="Falar (Voice Mode)">🎙</button>
+    <button class="quickbar-btn quickbar-hide" id="quickBarHide" title="Ocultar barra (reativar em ⚙ Aparência)">✕</button>
+  </div>
+
+  <!-- Onboarding (primeira visita) -->
+  <div class="onboarding-overlay" id="onboardingOverlay" hidden>
+    <div class="onboarding-card">
+      <div class="onboarding-step-indicator" id="obStep">1 / 4</div>
+      <div class="onboarding-slide active" data-slide="0">
+        <div class="onboarding-icon">🧠</div>
+        <h3>Bem-vindo ao Samuel AI</h3>
+        <p>Seu assistente cognitivo <strong>100% local</strong>. Nada sai do seu computador.</p>
+      </div>
+      <div class="onboarding-slide" data-slide="1">
+        <div class="onboarding-icon">⌨️</div>
+        <h3>Digite ou fale</h3>
+        <p>Escreva no campo abaixo e tecle <strong>Enter</strong> — ou clique no 🎙 para falar.</p>
+      </div>
+      <div class="onboarding-slide" data-slide="2">
+        <div class="onboarding-icon">🌐</div>
+        <h3>Modo Voz Imersivo</h3>
+        <p>O ícone de orb no topo abre o modo em tela cheia com voz, orb 3D e transcrição ao vivo.</p>
+      </div>
+      <div class="onboarding-slide" data-slide="3">
+        <div class="onboarding-icon">⚙️</div>
+        <h3>Personalize tudo</h3>
+        <p>Temas, vozes, sensibilidade do microfone e auto-envio ficam em <strong>Configurações</strong>.</p>
+      </div>
+      <div class="onboarding-footer">
+        <button class="onboarding-skip" id="obSkip">Pular</button>
+        <div class="onboarding-dots" id="obDots">
+          <span class="active"></span><span></span><span></span><span></span>
+        </div>
+        <button class="onboarding-next" id="obNext">Próximo →</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Voice Mode Overlay -->
   <div id="vmOverlay" class="vm-overlay vm-hidden" data-state="idle">
     <canvas id="vmCanvas" class="vm-canvas"></canvas>
+    <div id="vmBargeIndicator" class="vm-barge-indicator"></div>
     <div class="vm-header">
       <div class="vm-status">
         <span id="vmDot" class="vm-dot"></span>
         <span class="vm-title">SAMUEL<span>.AI</span></span>
         <span id="vmLabel" class="vm-label">AGUARDANDO</span>
+        <span id="vmDuplexBadge" class="vm-duplex-badge"><span class="dot"></span>VOZ CONTÍNUA</span>
       </div>
       <button id="vmExitBtn" class="vm-exit-btn" title="Voltar ao chat">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -472,6 +597,9 @@
 
   <script src="particles.js"></script>
   <script src="sfx.js"></script>
+  <script src="utils.js"></script>
+  <script src="voice/vad.js"></script>
+  <script src="voice/duplex.js"></script>
   <script src="app.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>

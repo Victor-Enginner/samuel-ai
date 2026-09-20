@@ -21,6 +21,7 @@
  *   - Streaming nativo para todos os providers OpenRouter/Groq/Gemini
  */
 
+import { sanitizeToolParameters } from './toolSchema.js';
 import { logger } from '../monitor/logger.js';
 import { settings } from '../memory/index.js';
 import {
@@ -40,6 +41,8 @@ import {
   freellmapiComplexProvider,
   freellmapiToolsProvider 
 } from '../services/external/freellmapi.js';
+import { airllmProvider } from '../services/external/airllm.js';
+import { fccProvider, fccFastProvider } from '../services/external/freeClaudeCode.js';
 
 const _usageLedger = createUsageLedger();
 
@@ -50,8 +53,27 @@ function _requestSignal(signal, timeoutMs) {
 
 // ─── Chamada OpenAI-compatible ────────────────────────────────────────────────
 
-async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], maxTokens = 4096, temperature = 0.7, extraHeaders = {}, timeoutMs = 45000, signal }) {
-  const body = { model, messages, max_tokens: maxTokens, temperature };
+// ─── Esforço de raciocínio (modelos gpt-oss: Groq/OpenRouter) ─────────────────────────────────────────────
+// Perfis PROFUNDOS (complex/reasoning) pensam mais; os demais ficam no padrão do modelo (latência e cota do plano grátis:
+// no Groq free o teto é 8000 tokens/min, e "high" gasta ~2x tokens). Medido com a mesma pergunta técnica: low 5, medium 68,
+// high 401 tokens de raciocínio (1,0s / 1,0s / 1,5s). Botões no .env: LLM_REASONING_EFFORT (global: low|medium|high|off)
+// e LLM_REASONING_EFFORT_DEEP (só perfis profundos; padrão high). Só é enviado a modelos gpt-oss (outros rejeitariam o campo).
+const _DEEP_PROFILES = new Set(['reasoning', 'complex']);
+const _EFFORTS = new Set(['low', 'medium', 'high']);
+export function _reasoningEffortFor(profileLabel) {
+  const forced = String(process.env.LLM_REASONING_EFFORT || '').toLowerCase();
+  if (forced === 'off') return undefined;
+  if (_EFFORTS.has(forced)) return forced;
+  if (!_DEEP_PROFILES.has(profileLabel)) return undefined;
+  const deep = String(process.env.LLM_REASONING_EFFORT_DEEP || 'high').toLowerCase();
+  return _EFFORTS.has(deep) ? deep : 'high';
+}
+export function _effortField(model, effort) {
+  return effort && /gpt-oss/i.test(String(model)) ? { reasoning_effort: effort } : {};
+}
+
+async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], maxTokens = 4096, temperature = 0.7, extraHeaders = {}, timeoutMs = 45000, signal, reasoningEffort }) {
+  const body = { model, messages, max_tokens: maxTokens, temperature, ..._effortField(model, reasoningEffort) };
 
   if (tools.length > 0) {
     body.tools = tools.map(t => ({
@@ -59,7 +81,7 @@ async function callOpenAICompat({ baseUrl, apiKey, model, messages, tools = [], 
       function: {
         name:        t.name,
         description: t.description,
-        parameters:  t.parameters || { type: 'object', properties: {} },
+        parameters:  sanitizeToolParameters(t.parameters),
       },
     }));
     body.tool_choice = 'auto';
@@ -141,7 +163,7 @@ async function callOllamaNative({ model, messages, tools = [], maxTokens = 4096,
       function: {
         name:        t.name,
         description: t.description,
-        parameters:  t.parameters || { type: 'object', properties: {} },
+        parameters:  sanitizeToolParameters(t.parameters),
       },
     }));
   }
@@ -273,6 +295,35 @@ const ALL_PROVIDERS = {
   or_auto_free: orProvider('or_auto_free', 'openrouter/free', 'auto'),
 
   // ══════════════════════════════════════════════════════════════════════════
+  // TOKENROUTER / NARAROUTE — gateway free com Kimi K3 (2.8T) via API
+  // https://www.tokenrouter.com — OpenAI-compat, base https://api.tokenrouter.com/v1
+  // ══════════════════════════════════════════════════════════════════════════
+
+  tokenrouter_kimi_k3: {
+    name:      'tokenrouter_kimi_k3',
+    tier:      'top',
+    available: () => !!process.env.TOKENROUTER_API_KEY,
+    call: (args) => callOpenAICompat({
+      baseUrl: process.env.TOKENROUTER_BASE_URL || 'https://api.tokenrouter.com/v1',
+      apiKey:  process.env.TOKENROUTER_API_KEY,
+      model:   process.env.TOKENROUTER_KIMI_MODEL || 'moonshotai/kimi-k3',
+      ...args,
+    }),
+  },
+
+  nararoute_kimi_k3: {
+    name:      'nararoute_kimi_k3',
+    tier:      'top',
+    available: () => !!process.env.NARAROUTE_API_KEY,
+    call: (args) => callOpenAICompat({
+      baseUrl: process.env.NARAROUTE_BASE_URL || 'https://api.nararoute.com/v1',
+      apiKey:  process.env.NARAROUTE_API_KEY,
+      model:   process.env.NARAROUTE_KIMI_MODEL || 'kimi-k3-free',
+      ...args,
+    }),
+  },
+
+  // ══════════════════════════════════════════════════════════════════════════
   // GROQ — ultra-rápido, 30 RPM / 100K TPD free
   // ══════════════════════════════════════════════════════════════════════════
 
@@ -397,6 +448,19 @@ const ALL_PROVIDERS = {
 
   // FreeLLMAPI especializado em function-calling
   freellmapi_tools: freellmapiToolsProvider,
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // AIRLLM — modelos gigantes (70B+) em pouca VRAM, 100% offline (última linha)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  airllm: airllmProvider,
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // FREE CLAUDE CODE — proxy multi-provider free (53+ providers, 1.3B tokens/mês)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  fcc: fccProvider,
+  fcc_fast: fccFastProvider,
 
   // ══════════════════════════════════════════════════════════════════════════
   // OUTROS PROVIDERS
@@ -583,14 +647,16 @@ const CHAINS = {
     'or_phi4',           // Phi-4 free
     'or_moonlight',      // Moonlight 16A free
     'huggingface',       // HF Inference — fallback cloud adicional
+    'fcc_fast',          // Free Claude Code — proxy multi-provider free
     'ollama_fast',       // llama3.2:3b local — ultra-leve ~3s no i7
+    'airllm',            // AirLLM local (70B+ layer-wise) — último recurso offline
     'ollama',            // qualquer modelo instalado
   ],
 
   // ── SIMPLE: alias de fast ─────────────────────────────────────────────────
   simple: [
     'cerebras', 'groq', 'mistral', 'gemini', 'or_auto_free', 'or_qwen3_30b',
-    'or_llama4_scout', 'or_gemma3_27b', 'or_phi4', 'huggingface', 'ollama_fast', 'ollama',
+    'or_llama4_scout', 'or_gemma3_27b', 'or_phi4', 'huggingface', 'fcc_fast', 'ollama_fast', 'ollama',
   ],
 
   // ── NANO: tarefas utilitárias locais (Salto 3, Auditoria 2026-09-16) ───────
@@ -624,6 +690,7 @@ const CHAINS = {
   // mistral:latest (já instalado, 7B) para offline; cloud para máxima qualidade
   complex: [
     'groq_large',         // Groq 70B/120B — rápido e confiável (cloud) ⭐
+    'tokenrouter_kimi_k3', // Kimi K3 2.8T via TokenRouter — free
     'cerebras_large',     // Cerebras 70B
     'gemini',             // Gemini 2.5 Flash — 1M ctx
     'mistral',            // Mistral API
@@ -641,10 +708,13 @@ const CHAINS = {
   // deepseek-r1:8b local É o melhor reasoning disponível no seu hardware
   reasoning: [
     'groq_large',         // Groq 70B/120B — rápido e CONFIÁVEL (cloud) ⭐
+    'tokenrouter_kimi_k3', // Kimi K3 2.8T via TokenRouter — o maior open-weight do mundo
     'cerebras_large',     // Cerebras 70B
     'gemini',             // Gemini 2.5 Flash
     'mistral',            // Mistral API
     'freellmapi',         // FreeLLMAPI genérico (auto-roteamento entre 635+ endpoints)
+    'nararoute_kimi_k3',  // Kimi K3 via NaraRoute (fallback do TokenRouter)
+    'fcc',                // Free Claude Code — proxy multi-provider free
     'or_auto_free',       // rota free automática
     'or_deepseek_r1',     // DeepSeek R1 free (backup)
     'or_qwen3_235b',      // Qwen3 235B free
@@ -652,6 +722,7 @@ const CHAINS = {
     'or_deepseek_v3',     // DeepSeek V3 free
     'huggingface',        // HF Inference
     'ollama_reasoning',   // deepseek-r1:8b local — fallback offline
+    'airllm',             // AirLLM (70B+ layer-wise) — recurso final offline
     'ollama_large', 'ollama',
   ],
 
@@ -673,6 +744,7 @@ const CHAINS = {
     'or_deepseek_v3',     // DeepSeek V3 — excelente em código (cloud)
     'or_qwen3_235b',      // Qwen3 235B free
     'huggingface',
+    'fcc',                // Free Claude Code — agente de código free
     'ollama_tools', 'ollama',
   ],
 
@@ -1210,6 +1282,7 @@ function _recordUsageFailure(provider, profileLabel, latencyMs, error) {
 }
 
 async function _runWithFallback(chain, llmArgs, profileLabel, hints = {}) {
+  llmArgs.reasoningEffort ??= _reasoningEffortFor(profileLabel);
   if (chain.length === 0) {
     const mode = routingMode(process.env, hints.forceLocal);
     const error = new Error(`Nenhum provider disponível para o modo ${mode}.`);
@@ -1268,15 +1341,38 @@ async function _runWithFallback(chain, llmArgs, profileLabel, hints = {}) {
 export async function callLLM(args) {
   const { hints, ...llmArgs } = args;
   const profile = selectProfile(hints || {});
-  const chain   = profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain({ forceLocal: hints?.forceLocal });
+  // OMNI_ROUTE: quando a tarefa declara requisitos (tools/reasoning/vision,
+  // teto de latência), o meta-roteador escolhe a cadeia ideal — não uma chain fixa.
+  const hasOmniHints = hints && (hints.needTools || hints.needReasoning || hints.needVision || Number.isFinite(Number(hints.maxLatencyMs)));
+  const chain   = hasOmniHints
+    ? getOmniRoute(hints)
+    : (profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain({ forceLocal: hints?.forceLocal }));
+  const profileLabel = hasOmniHints
+    ? (hints.needVision ? 'vision' : hints.needTools ? 'tools' : hints.needReasoning ? 'reasoning' : 'omni')
+    : profile;
 
-  logger.debug('router', `perfil=${profile ?? 'default'} providers=[${chain.map(p => p.name).join(',')}]`);
-  return _runWithFallback(chain, llmArgs, profile ?? 'fallback', hints || {});
+  // NINE_ROUTE: rede de segurança em 9 degraus quando a cadeia principal esgotou.
+  try {
+    return await _runWithFallback(chain, llmArgs, profileLabel ?? 'fallback', hints || {});
+  } catch (err) {
+    // Barge-in/cancelamento: nunca re-tenta — repassa imediatamente.
+    if (llmArgs.signal?.aborted || err?.name === 'AbortError') throw err;
+    // NINE_ROUTE: degraus da cascata de defesa que AINDA não foram tentados nesta chain.
+    const nine = getNineRoute().filter(p => !chain.some(c => c.name === p.name));
+    if (!nine.length) throw err;
+    logger.warn('router', `cadeia '${profileLabel ?? profile}' esgotou — acionando 9Route de defesa (${nine.length} degraus)`);
+    return _runWithFallback(nine, llmArgs, 'nine_route', hints || {});
+  }
+}
+
+/** Nomes da cascata 9 (para comparar cadeias sem duplicar degraus). */
+function _nineRouteNames() {
+  return ['cerebras', 'groq', 'mistral', 'gemini', 'or_qwen3_30b', 'or_auto_free', 'huggingface', 'odysseus', 'ollama'];
 }
 
 // ─── Streaming ────────────────────────────────────────────────────────────────
 
-async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens = 4096, temperature = 0.7, timeoutMs = 45000, signal }) {
+async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens = 4096, temperature = 0.7, timeoutMs = 45000, signal, reasoningEffort }) {
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method:  'POST',
     headers: {
@@ -1285,7 +1381,7 @@ async function* streamOpenAICompat({ baseUrl, apiKey, model, messages, maxTokens
       'HTTP-Referer':  'https://samuel-ai.local',
       'X-Title':       'Samuel AI',
     },
-    body:   JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: true }),
+    body:   JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: true, ..._effortField(model, reasoningEffort) }),
     signal: _requestSignal(signal, timeoutMs),
   });
 
@@ -1448,10 +1544,17 @@ const _OR_MODELS = {
 
 export async function* callLLMStream(args) {
   const { hints, ...llmArgs } = args;
-  const profile = selectProfile(hints || {});
-  const chain   = profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain({ forceLocal: hints?.forceLocal });
+  // OMNI_ROUTE no streaming: mesmos requisitos do callLLM não-streamado.
+  const hasOmniHints = hints && (hints.needTools || hints.needReasoning || hints.needVision || Number.isFinite(Number(hints.maxLatencyMs)));
+  const profile = hasOmniHints
+    ? (hints.needVision ? 'vision' : hints.needTools ? 'tools' : hints.needReasoning ? 'reasoning' : 'complex')
+    : selectProfile(hints || {});
+  const chain   = hasOmniHints
+    ? getOmniRoute(hints)
+    : (profile ? getChainForProfile(profile, { forceLocal: hints?.forceLocal }) : getFallbackChain({ forceLocal: hints?.forceLocal }));
   const errors  = [];
   const profileLabel = profile ?? 'fallback';
+  llmArgs.reasoningEffort ??= _reasoningEffortFor(profileLabel);
   const deadlineMs = _routingDeadline(chain, profileLabel, hints?.forceLocal);
   const startedAt = Date.now();
 
@@ -1535,6 +1638,33 @@ export async function* callLLMStream(args) {
         if (cooldownMs > 0) _setCooldown(provider.name, cooldownMs);
         errors.push(`${provider.name}: ${err.message.slice(0, 80)}`);
         if (Date.now() - startedAt >= deadlineMs) throw new RoutingDeadlineError(deadlineMs);
+      }
+    }
+  }
+
+  // NINE_ROUTE no streaming: rede de segurança com os degraus ainda não tentados.
+  const nineStream = getNineRoute().filter(p => !chain.some(c => c.name === p.name));
+  if (nineStream.length > 0 && !llmArgs.signal?.aborted) {
+    logger.warn('router', `stream esgotou — acionando 9Route de defesa (${nineStream.length} degraus)`);
+    for (const provider of nineStream) {
+      if (_isCooling(provider.name)) continue;
+      if (llmArgs.signal?.aborted) throw createAbortError();
+      const attemptSignal = _requestSignal(llmArgs.signal, _providerTimeout(provider));
+      try {
+        logger.info('router', `🛡 9Route stream ${provider.name}`);
+        const _t0 = Date.now();
+        const result = await provider.call({ ...llmArgs, signal: attemptSignal });
+        _recordOutcome(provider.name, true);
+        _markLastResponse(provider.name, 'nine_route');
+        _recordLatency(provider.name, 'nine_route', Date.now() - _t0);
+        if (result?.content) yield result.content;
+        return;
+      } catch (err) {
+        if (llmArgs.signal?.aborted) throw createAbortError();
+        const health = _recordOutcome(provider.name, false, err);
+        const cooldownMs = cooldownForFailure(err, health.consecutiveFailures);
+        if (cooldownMs > 0) _setCooldown(provider.name, cooldownMs);
+        errors.push(`9Route ${provider.name}: ${err.message.slice(0, 80)}`);
       }
     }
   }

@@ -18,6 +18,7 @@ const SUMMARY_PROMPT = `Você é um assistente que resume conversas de forma con
 
 Analise o histórico abaixo e escreva um resumo de 2 a 3 frases em português.
 O resumo deve capturar: o que o usuário pediu, o que foi feito/respondido, e os principais tópicos.
+REGRA DE FATOS: registre como FEITO somente o que uma ferramenta confirmou no resultado. Se o assistente afirmou algo (criou, salvou, abriu) sem confirmação, ou se o usuário contestou ("você não criou"), registre como "não confirmado". Nunca transforme uma alegação do assistente em fato.
 Seja direto e factual. Sem introduções, sem "O usuário disse que...". Comece direto pelo conteúdo.
 Máximo de 200 caracteres no total.
 
@@ -41,6 +42,7 @@ const ROLLING_BATCH_MIN = 6;
 const ROLLING_PROMPT = `Você mantém o resumo de uma conversa em andamento entre o usuário e o assistente Samuel.
 
 Funda o RESUMO ANTERIOR com as MENSAGENS NOVAS em um único resumo atualizado, em português.
+REGRA DE FATOS: registre como FEITO somente o que uma ferramenta confirmou; alegações do assistente sem confirmação (ou contestadas pelo usuário) entram como "não confirmado".
 Preserve: nomes, decisões tomadas, tarefas pedidas/concluídas, preferências ditas, assuntos abertos.
 Descarte: saudações, confirmações triviais, repetições.
 Escreva em frases diretas e factuais, sem introdução. Máximo de 600 caracteres.
@@ -93,7 +95,8 @@ export function triggerRollingSummary(sessionId) {
         .replace('{PREV}', String(prev).slice(0, 800))
         .replace('{CHUNK}', chunkText.slice(0, 4000));
 
-      const summary = await callLLMText(prompt, '', 300, { profile: 'simple' });
+      // Salto 3: tarefa utilitária → profile nano (1.5B local, não acorda 7B/nuvem)
+      const summary = await callLLMText(prompt, '', 300, { profile: 'nano' });
       if (!summary || summary.trim().length < 10) return;
 
       sessions.set(sessionId, 'rolling_summary', summary.trim().slice(0, 700));
@@ -134,7 +137,8 @@ export function triggerSessionSummary(sessionId, minMessages = 2) {
 
       const prompt = SUMMARY_PROMPT.replace('{HISTORY}', historyText.slice(0, 3000));
 
-      const summary = await callLLMText(prompt, '', 256, { profile: 'simple' });
+      // Salto 3: tarefa utilitária → profile nano (1.5B local, não acorda 7B/nuvem)
+      const summary = await callLLMText(prompt, '', 256, { profile: 'nano' });
 
       if (!summary || summary.trim().length < 10) {
         logger.debug('summarize', `Resumo vazio para sessão ${sessionId}`);

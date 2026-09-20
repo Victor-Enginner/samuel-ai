@@ -8,15 +8,29 @@ import https         from 'https';
 import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import { WebSocketServer }              from 'ws';
-import { readFileSync, writeFileSync, existsSync, readdirSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'fs';
 import { fileURLToPath }                from 'url';
 import { dirname, join, extname, resolve, sep } from 'path';
 import { loadEnv }                      from './utils/env.js';
 import { getCert }                      from './utils/cert.js';
 import { initMemory, facts, settings, history, sessions, getDb } from './memory/index.js';
+
+/** Helper: query SQL direta no banco de memória (sql.js) — usado pelo histórico de sessões. */
+function queryDb(sql, params = []) {
+  const stmt = getDb().prepare(sql);
+  stmt.bind(params);
+  const rows = [];
+  while (stmt.step()) rows.push(stmt.getAsObject());
+  stmt.free();
+  return rows;
+}
 import { loadTools }                    from './tools/loader.js';
 import { runPipeline }                  from './pipeline/index.js';
 import { generateTTS, listVoices, saveCloneRef, xttsAvailable, cloneRefExists, warmupTTS } from './tts/index.js';
+import { createSentenceTTSStream } from './tts/stream.js';
+import { createToolLeakGuard, stripToolLeak } from './tts/toolLeakGuard.js';
+import { FALHA_SOBRIA } from './personas/cavaleiro.js';
+import { matchNavCommand, NAV_ROUTES } from './system/navCommands.js';
 import {
   checkOllamaHealth,
   getLatencyHistory,
@@ -38,6 +52,7 @@ import { initLogger, logger, getRecentLogs, getAlerts, scanProcesses } from './m
 import { initLearning, getInsights, getDailySummary, predictNextTool } from './learning/index.js';
 import { listPendingSkills, approvePendingSkill, rejectPendingSkill } from './learning/skillCompiler.js';
 import { initProactive, getProactiveLog }   from './proactive/scheduler.js';
+import { initReminders }                    from './proactive/reminders.js';
 import { triggerSessionSummary }            from './pipeline/summarize.js';
 import { initCache, getCacheStats }         from './pipeline/responseCache.js';
 import { collectSystemDiagnostic }          from './system/diagnostic.js';
@@ -46,6 +61,7 @@ import { getLatestRunAudit, getRunAudit, listRunAudits, summarizeRunAudit } from
 import { buildVoiceStatus, createVoiceRunState, voiceForEvent } from './system/voiceControl.js';
 import { clearSessionMode, modeStatus, setSessionMode } from './system/operationModes.js';
 import { buildToolCatalog }                 from './tools/catalog.js';
+import { mediaMimeForFile, MEDIA_DIR }      from './media/store.js';
 import { isRunning as wakeWordRunning, setWakeWordBroadcast, startWakeWord, stopWakeWord } from './voice/wakeword_manager.js';
 import {
   DEFAULT_JSON_LIMIT,
@@ -391,7 +407,7 @@ async function requestHandler(req, res) {
     if (req.method === 'POST') {
       try {
         const updates = await readJsonBody(req, { maxBytes: JSON_BODY_LIMIT });
-        const allowed = ['voice', 'theme', 'ttsEnabled', 'micDevice'];
+        const allowed = ['voice', 'theme', 'ttsEnabled', 'micDevice', 'autoSend', 'micSens', 'pinnedSessions', 'karaoke', 'quickBarVisible'];
         const filtered = Object.fromEntries(
           Object.entries(updates).filter(([k]) => allowed.includes(k))
         );
@@ -415,6 +431,108 @@ async function requestHandler(req, res) {
       sessions.clear(id);
       sendJson(res, 200, { ok: true, sessionId: id });
     } catch (err) { bodyError(res, err); }
+    return;
+  }
+
+  // ── Histórico de sessões (estilo ChatGPT/Claude) ─────────────────────────────
+  // Lista as sessões passadas (com preview da 1ª mensagem e contagem)
+  if (path === '/api/sessions' && req.method === 'GET') {
+    try {
+      const rows = queryDb(`
+        SELECT session_id,
+               MIN(id)                                   AS first_id,
+               COUNT(*)                                  AS msg_count,
+               MAX(timestamp)                            AS last_ts
+        FROM history
+        GROUP BY session_id
+        ORDER BY last_ts DESC
+        LIMIT 60
+      `);
+      const sessionsList = [];
+      for (const r of rows) {
+        // Título automático: 1ª mensagem do usuário da sessão, limpa e cortada.
+        // Zero tokens de LLM — heurística instantânea.
+        const firstUser = queryDb(
+          "SELECT content FROM history WHERE session_id = ? AND role = 'user' ORDER BY id ASC LIMIT 1",
+          [r.session_id]
+        );
+        let title = String(firstUser[0]?.content || '').replace(/\s+/g, ' ').trim();
+        if (!title) title = '(sem título)';
+        if (title.length > 60) title = title.slice(0, 60).trim() + '…';
+        sessionsList.push({
+          sessionId: r.session_id,
+          title,
+          msgCount: Number(r.msg_count || 0),
+          lastTs: Number(r.last_ts || 0),
+        });
+      }
+      sendJson(res, 200, { ok: true, sessions: sessionsList });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message?.slice(0, 120) });
+    }
+    return;
+  }
+
+  // Mensagens de uma sessão específica (para recarregar a conversa na tela)
+  if (path === '/api/sessions/messages' && req.method === 'GET') {
+    const id = String(urlObj.searchParams.get('sessionId') || '').trim();
+    if (!/^s_[a-zA-Z0-9_-]{6,80}$/.test(id)) {
+      sendJson(res, 400, { ok: false, error: 'sessionId inválido.' });
+      return;
+    }
+    try {
+      const rows = queryDb(
+        'SELECT role, content, timestamp FROM history WHERE session_id = ? ORDER BY id ASC LIMIT 400',
+        [id]
+      );
+      sendJson(res, 200, { ok: true, sessionId: id, messages: rows });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message?.slice(0, 120) });
+    }
+    return;
+  }
+
+  // Busca em TODAS as mensagens do histórico (não só o preview da 1ª).
+  // Retorna sessões com snippet do trecho que casou.
+  if (path === '/api/sessions/search' && req.method === 'GET') {
+    const q = String(urlObj.searchParams.get('q') || '').trim().slice(0, 80);
+    if (q.length < 2) {
+      sendJson(res, 200, { ok: true, results: [] });
+      return;
+    }
+    try {
+      // Escapa % e _ para o LIKE não casar demais; ESCAPE '\' no SQL
+      const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+      const rows = queryDb(
+        "SELECT session_id, content, timestamp FROM history WHERE content LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 80",
+        [like]
+      );
+      const seen = new Set();
+      const results = [];
+      const qLower = q.toLowerCase();
+      for (const r of rows) {
+        if (seen.has(r.session_id)) continue;
+        seen.add(r.session_id);
+        const content = String(r.content || '');
+        const idx = content.toLowerCase().indexOf(qLower);
+        let snippet = content.replace(/\s+/g, ' ').trim();
+        if (snippet.length > 100) snippet = snippet.slice(0, 100) + '…';
+        if (idx >= 0) {
+          const start = Math.max(0, idx - 35);
+          snippet = (start > 0 ? '…' : '') + content.slice(start, idx + 65).replace(/\s+/g, ' ').trim() + '…';
+        }
+        results.push({ sessionId: r.session_id, snippet, lastTs: Number(r.timestamp || 0), msgCount: 0 });
+        if (results.length >= 15) break;
+      }
+      // msgCount real para os resultados (uma query por sessão, máx 15)
+      for (const r of results) {
+        const c = queryDb('SELECT COUNT(*) AS n FROM history WHERE session_id = ?', [r.sessionId]);
+        r.msgCount = Number(c[0]?.n || 0);
+      }
+      sendJson(res, 200, { ok: true, results });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message?.slice(0, 120) });
+    }
     return;
   }
 
@@ -669,7 +787,7 @@ async function requestHandler(req, res) {
   // Verifica se faster-whisper está instalado
   if (path === '/api/stt/check') {
     try {
-      const { stdout } = await execAsync('py -c "import faster_whisper; print(faster_whisper.__version__)"', { timeout: 6000 });
+      const { stdout } = await execAsync('py -c "import faster_whisper; print(faster_whisper.__version__)"', { timeout: 60000 });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ available: true, version: stdout.trim() }));
     } catch {
@@ -703,6 +821,52 @@ async function requestHandler(req, res) {
     return;
   }
 
+  // ─── Mídia gerada (imagens/vídeos do chat) — /media/:hash.ext ────────────
+  // Serve arquivos APENAS de data/media, nome validado contra /^media\/[a-f0-9]{24}\.(png|jpg|webp|gif|mp4|webm)$/.
+  // Vídeo usa Range (206) para seek funcionar no player do chat.
+  if (path.startsWith('/media/')) {
+    if (!/^\/media\/[a-f0-9]{24}\.(png|jpg|webp|gif|mp4|webm)$/.test(path)) {
+      sendJson(res, 404, { ok: false, error: 'Mídia não encontrada.' });
+      return;
+    }
+    const mediaName = path.slice('/media/'.length);
+    const mime = mediaMimeForFile(mediaName);
+    const mediaPath = resolve(MEDIA_DIR, mediaName);
+    if (!mime || !mediaPath.startsWith(`${resolve(MEDIA_DIR)}${sep}`) || !existsSync(mediaPath)) {
+      sendJson(res, 404, { ok: false, error: 'Mídia não encontrada.' });
+      return;
+    }
+    const stat = statSync(mediaPath);
+    const rangeHeader = req.headers.range;
+    const baseHeaders = {
+      'Content-Type': mime,
+      'Cache-Control': 'public, max-age=31536000, immutable', // nome é hash → cache eterno
+      'Accept-Ranges': 'bytes',
+    };
+    if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+      const [startRaw, endRaw] = rangeHeader.replace('bytes=', '').split('-');
+      let start = startRaw ? Number(startRaw) : 0;
+      let end = endRaw ? Number(endRaw) : stat.size - 1;
+      if (start > end || start >= stat.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+      end = Math.min(end, stat.size - 1);
+      const chunk = readFileSync(mediaPath).subarray(start, end + 1);
+      res.writeHead(206, {
+        ...baseHeaders,
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Content-Length': chunk.length,
+      });
+      res.end(chunk);
+      return;
+    }
+    res.writeHead(200, { ...baseHeaders, 'Content-Length': stat.size });
+    res.end(readFileSync(mediaPath));
+    return;
+  }
+
   // Arquivos estáticos — containment explícito impede leitura fora de public/.
   const publicRoot = resolve(PUBLIC);
   const requested = path === '/' ? 'index.html' : `.${path}`;
@@ -712,7 +876,12 @@ async function requestHandler(req, res) {
     return;
   }
   const ext      = extname(filePath) || '.html';
-  if (existsSync(filePath)) {
+  // Só serve ARQUIVO. Uma URL que aponta para uma PASTA (ex.: /voice, /assets, /holo) fazia o
+  // readFileSync lançar EISDIR fora de try/catch e DERRUBAVA o processo inteiro do Samuel.
+  // Pasta agora cai no fallback (index.html), como qualquer caminho desconhecido.
+  let isFile = false;
+  try { isFile = statSync(filePath).isFile(); } catch { /* não existe */ }
+  if (isFile) {
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'text/plain' });
     res.end(readFileSync(filePath));
   } else {
@@ -757,6 +926,9 @@ function attachWS(server) {
 
   // Inicia agendador proativo agora que o broadcast está disponível
   initProactive(getDb(), _globalBroadcast);
+  // Motor de lembretes/agendamentos (estava importado mas NUNCA iniciado —
+  // lembretes criados pela tool lembrete_criar não disparavam!)
+  initReminders(_globalBroadcast, (text) => generateTTS(text, process.env.TTS_VOICE || 'faber'));
 
   // Alertas proativos do router (Ollama caiu/voltou, modelo trocado) → UI + voz
   let _lastAlertSpoken = 0;
@@ -776,10 +948,13 @@ function attachWS(server) {
   });
 
   // Aquecimentos ESCALONADOS (não saturam o boot): Ollama ~6s, TTS ~14s depois
+  // O TTS (Piper) é independente do Ollama: aquecer SÓ quando o Ollama estava online deixava a 1ª fala pagar ~11-17 s
+  // de partida a frio sempre que o Ollama estivesse desligado (o caso do Samuel só com LLM em nuvem).
   checkOllamaHealth().then((ok) => {
-    if (!ok) return;
-    setTimeout(() => warmupOllama(), 6000);
-    setTimeout(() => warmupTTS().catch(() => {}), 14000);
+    if (ok) setTimeout(() => warmupOllama(), 6000);
+    setTimeout(() => warmupTTS().catch(() => {}), ok ? 14000 : 3000);
+    // índice de programas instalados (1 chamada PowerShell ~7 s) já quente quando o usuário pedir "abre o X"
+    setTimeout(() => import('./system/appFinder.js').then((m) => m.listInstalledApps()).catch(() => {}), 5000);
   });
 
   wss.on('connection', (ws, req) => {
@@ -906,8 +1081,52 @@ function attachWS(server) {
         return;
       }
 
+      // Origem da mensagem: 'voice' (sessão duplex/VAD) ativa o modo de resposta
+      // falável no pipeline — frases curtas, sem listas, prontas para TTS.
+      const inputSource = data.inputSource === 'voice' ? 'voice' : 'text';
+
+      // ── Navegação entre telas por comando ("modo holograma", "voltar ao chat"): determinístico, sem LLM ──
+      const _nav = matchNavCommand(userMessage);
+      if (_nav) {
+        const _ui = data.ui === 'holo' ? 'holo' : 'main'; // tela de onde a mensagem veio (o holo informa)
+        const _already = _ui === _nav;
+        const _say = _already
+          ? (_nav === 'holo' ? 'O modo holograma já está ativo.' : 'O chat já está ativo.')
+          : (_nav === 'holo' ? 'Iniciando modo holograma.' : 'Retornando ao chat.');
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'response', message: _say, toolsUsed: [], media: [], sessionId }));
+          if (!_already) ws.send(JSON.stringify({ type: 'navigate', to: NAV_ROUTES[_nav], sessionId }));
+          ws.send(JSON.stringify({ type: 'done', sessionId }));
+        }
+        return;
+      }
+      const chatStartMs = Date.now(); // telemetria TTFA (time-to-first-audio)
+      let   firstAudioSent = false;
+      let   firstTokenMs = 0;
+
       voiceRun.cancel('new_chat');
+      // (a streamTTS do turno anterior é abortada por isCancelled() — voiceRun.cancel já a marcou)
       const runRef = voiceRun.startRun();
+
+      // ── Stream TTS por frase (time-to-first-audio) ──
+      const streamTTS = createSentenceTTSStream({
+        send: (msg) => {
+          if (ws.readyState !== 1) return;
+          if (!firstAudioSent && msg.includes('"type":"audio"')) {
+            firstAudioSent = true;
+            const ttfaMs = Date.now() - chatStartMs;
+            console.log(`[TTFA] ${ttfaMs}ms até o 1º chunk de áudio (fonte: ${inputSource})`);
+            // Métrica para o painel de voz no cliente
+            ws.send(JSON.stringify({ type: 'voice_metrics', ttfaMs, firstTokenMs, inputSource, sessionId }));
+          }
+          ws.send(msg);
+        },
+        voice: voiceForEvent('normal', data.voice),
+        isCancelled: () => !!runRef.cancelled,
+      });
+
+      // Barreira contra vazamento de "tool_call …" para a fala/tela (o texto chega em pedaços).
+      const leakGuard = createToolLeakGuard();
 
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'thinking', sessionId }));
 
@@ -916,12 +1135,44 @@ function attachWS(server) {
           userMessage,
           sessionId,
           tools,
+          inputSource,
           voice: data.voice || process.env.TTS_VOICE || 'faber',
-          onUpdate:      (u) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'update', ...u })); },
-          onStreamToken: (t) => { if (!runRef.cancelled && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stream_token', token: t })); },
+          onUpdate:      (u) => {
+            if (ws.readyState !== 1) return;
+            // Progresso de mídia em tempo real (gerando imagem/vídeo) → evento próprio
+            // para o card animado da interface; demais updates seguem como 'update'.
+            if (u?.type === 'media_progress') {
+              const { type, ...mediaEvent } = u;
+              ws.send(JSON.stringify({ type: 'media_progress', sessionId, ...mediaEvent }));
+              return;
+            }
+            ws.send(JSON.stringify({ type: 'update', ...u }));
+          },
+          onStreamToken: (rawToken) => {
+            const t = leakGuard.push(rawToken);
+            if (!t) return; // segurando a cauda p/ detectar marcador partido, ou já vazou
+            if (!runRef.cancelled && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stream_token', token: t }));
+            if (!firstTokenMs) firstTokenMs = Date.now() - chatStartMs;
+            // ── TIME-TO-FIRST-AUDIO (Salto de latência) ──
+            // Alimenta o TTS por frase: a 1ª frase do stream vai para síntese
+            // ENQUANTO o modelo ainda gera o resto. O áudio sai em paralelo à
+            // geração, cortando o tempo até a 1ª palavra falada em ~50-70%.
+            if (streamTTS && !runRef.cancelled) streamTTS.pushToken(t);
+          },
           isCancelled:   () => !!runRef.cancelled,
           abortSignal:   runRef.signal,
         });
+
+        // Solta a cauda retida e limpa vazamento de ferramenta da resposta final.
+        const _tail = leakGuard.flush();
+        if (_tail && !runRef.cancelled) {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'stream_token', token: _tail }));
+          streamTTS.pushToken(_tail);
+        }
+        if (result && typeof result.message === 'string') {
+          result.message = stripToolLeak(result.message);
+          if (!result.message.trim() && leakGuard.leaked) result.message = FALHA_SOBRIA;
+        }
 
         if (runRef.cancelled) {
           if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'done', cancelled: true, sessionId }));
@@ -938,10 +1189,30 @@ function attachWS(server) {
           }));
         }
 
-        // TTS neural assíncrono
+        // ── TTS neural assíncrono ────────────────────────────────────────────
+        // Se o stream TTS por frase já gerou os chunks, só fechamos o buffer
+        // final (última frase parcial). Caso contrário (fallback não-streamado),
+        // caímos no caminho antigo de 1 áudio completo.
         voiceRun.setActiveSpeech(runRef);
+        if (streamTTS.hasStarted()) {
+          // Fecha o buffer final (última frase parcial) e sinaliza fim do ciclo.
+          // O tts_done sai dentro de finish(); aqui garantimos o `done` mesmo
+          // se o TTS for abortado — a UI nunca pode ficar presa no turno.
+          streamTTS.finish()
+            .catch(() => {})
+            .finally(() => {
+              voiceRun.clearActiveSpeech(runRef);
+              if (!runRef.cancelled && ws.readyState === 1) {
+                ws.send(JSON.stringify({ type: 'done', sessionId }));
+              }
+            });
+          return;
+        }
         generateTTS(result.message, voiceForEvent(result.toolsUsed?.length ? 'execution' : 'normal', data.voice)).then(audioPath => {
-          if (runRef?.cancelled) return;
+          if (runRef?.cancelled) {
+            if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'done', cancelled: true, sessionId }));
+            return;
+          }
           if (audioPath && existsSync(audioPath) && ws.readyState === 1) {
             const mime = audioPath.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
             ws.send(JSON.stringify({
@@ -953,6 +1224,8 @@ function attachWS(server) {
           }
         }).catch(() => {}).finally(() => {
           voiceRun.clearActiveSpeech(runRef);
+          // Fim do ciclo no fallback não-streamado: UI destrava mesmo sem áudio.
+          if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'done', cancelled: !!runRef.cancelled, sessionId }));
         });
 
       } catch (err) {
@@ -963,7 +1236,10 @@ function attachWS(server) {
             const mime = audioPath.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
             ws.send(JSON.stringify({ type: 'audio', data: readFileSync(audioPath).toString('base64'), mime, sessionId }));
           }
-        }).catch(() => {});
+        }).catch(() => {})
+          .finally(() => {
+            if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'done', sessionId }));
+          });
       } finally {
         voiceRun.clearRun(runRef);
       }

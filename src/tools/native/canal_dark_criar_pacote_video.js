@@ -50,8 +50,12 @@ function formatSrtTime(totalSeconds) {
 
 function buildScenes({ tema, duracaoSegundos, estilo, plataforma }) {
   const isShort = duracaoSegundos <= 90 || /short|reels|tiktok/i.test(plataforma);
-  const sceneCount = isShort ? 6 : clampNumber(Math.ceil(duracaoSegundos / 18), 6, 12, 8);
-  const secondsPerScene = Math.max(5, Math.round(duracaoSegundos / sceneCount));
+  // Nº de cenas respeita a duração pedida (mín. 4s/cena):
+  // 15s → 3 cenas de 5s | 30s → 6 | 60s → 6 | longos → 1 cena a cada ~12s.
+  const sceneCount = isShort
+    ? clampNumber(Math.round(duracaoSegundos / 5), 2, 6, 6)
+    : clampNumber(Math.ceil(duracaoSegundos / 12), 6, 12, 8);
+  const secondsPerScene = Math.max(4, Math.round(duracaoSegundos / sceneCount));
 
   const beats = [
     {
@@ -339,7 +343,7 @@ Fluxo recomendado:
 
 export default {
   name: 'canal_dark_criar_pacote_video',
-  description: 'Cria um pacote local de producao para video faceless/canal dark: roteiro, cenas, prompts de imagem, narracao em texto, legenda SRT, titulo, descricao, tags e checklist para CapCut.',
+  description: 'ATENCAO: gera apenas o PACOTE de PRODUCAO (texto) e NAO renderiza nenhum arquivo de video — para o video de verdade use video_renderizar. Cria um pacote local de producao para video faceless/canal dark: roteiro, cenas, prompts de imagem, narracao em texto, legenda SRT, titulo, descricao, tags e checklist para CapCut.',
   parameters: {
     type: 'object',
     properties: {
@@ -471,11 +475,21 @@ export default {
       } catch { /* opcional */ }
     }
 
+    let capcut = null;
     if (abrir_capcut) {
+      // `start "" "capcut"` só funciona com CapCut no PATH (o do usuário fica em AppData\Local\CapCut\Apps) e nunca dizia se abriu.
       try {
-        await execAsync('start "" "capcut"', { shell: true });
-        opened.push('capcut');
-      } catch { /* opcional */ }
+        const { listInstalledApps, resolveApp, launchEntry } = await import('../../system/appFinder.js');
+        const r = resolveApp('capcut', await listInstalledApps());
+        if (r.best && r.score >= 0.8) {
+          capcut = await launchEntry(r.best);
+          if (capcut.verificado) opened.push('capcut');
+        } else {
+          capcut = { enviado: false, verificado: false, aviso: 'CapCut não encontrado entre os programas instalados' };
+        }
+      } catch (e) {
+        capcut = { enviado: false, verificado: false, aviso: e.message };
+      }
     }
 
     return {
@@ -486,7 +500,10 @@ export default {
       duracaoSegundos,
       arquivos: [...files.map(([name]) => join(folder, name)), join(folder, 'README.md'), join(assetsDir, 'README.md'), assetsDir],
       opened,
-      message: `Pacote de video criado para "${cleanTema}" em: ${folder}`,
+      capcut,
+      tipo: 'pacote_de_producao',
+      contem_video: false,
+      message: `Pacote de PRODUCAO (texto: roteiro, cenas, SRT, checklist) criado para "${cleanTema}" em: ${folder}. Isto NAO e um video renderizado.`,
     };
   },
 };

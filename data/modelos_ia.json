@@ -1,0 +1,572 @@
+{
+  "versao": 1,
+  "base_verificada_em": "2026-09-20",
+  "aviso_geral": "Base curada. Em 2026-09-20 todas as URLs de fonte responderam HTTP 200, exceto as de openai.com, dl.acm.org e doi.org, que bloqueiam robôs (403): existem, mas o conteúdo NÃO foi conferido por leitura automática — por isso ficam com confiança 'media'. Itens de fronteira/pesos abertos com confiança 'media' vêm de agregadores e/ou conhecimento até 2025 e NÃO foram confirmados no site do fabricante; o mercado muda em semanas — confirme antes de decidir algo importante.",
+  "agi": {
+    "resumo": "Não existe consenso sobre a definição de AGI e nenhum sistema é reconhecido consensualmente como AGI. Definições em uso: (a) OpenAI (Charter): sistemas altamente autônomos que superam humanos na maioria dos trabalhos economicamente valiosos; (b) Google DeepMind (Morris et al., 2023): níveis de AGI por desempenho e generalidade, de 'emergente' a 'super-humano'. Sob a régua da DeepMind, chatbots atuais são classificados como AGI 'emergente' (nível 1), não como AGI plena.",
+    "fontes": [
+      "https://openai.com/charter/",
+      "https://arxiv.org/abs/2311.02462"
+    ],
+    "verificado_em": "2026-09-20",
+    "confianca": "alta",
+    "fonte_nota": "A fonte openai.com bloqueou leitura automática (403); a definição da OpenAI é citada de conhecimento prévio. A fonte da DeepMind (arXiv) foi confirmada (200)."
+  },
+  "modelos": [
+    {
+      "id": "eliza",
+      "nome": "ELIZA",
+      "organizacao": "MIT (Joseph Weizenbaum)",
+      "ano": 1966,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (reimplementações e código-fonte histórico preservados)",
+      "resumo": "Um dos primeiros programas de conversa: casamento de padrões por regras, sem aprendizado.",
+      "fontes": [
+        "https://dl.acm.org/doi/10.1145/365153.365168"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "perceptron",
+      "nome": "Perceptron",
+      "organizacao": "Cornell (Frank Rosenblatt)",
+      "ano": 1958,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (base conceitual de toda rede neural; implementação trivial em qualquer biblioteca)",
+      "resumo": "Primeiro neurônio artificial treinável; classificador linear.",
+      "fontes": [
+        "https://doi.org/10.1037/h0042519"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "lstm",
+      "nome": "LSTM",
+      "organizacao": "Hochreiter & Schmidhuber",
+      "ano": 1997,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (nn.LSTM no PyTorch, tf.keras.layers.LSTM)",
+      "resumo": "Rede recorrente com portas que resolve o desaparecimento de gradiente em sequências longas; dominou NLP até 2017.",
+      "fontes": [
+        "https://doi.org/10.1162/neco.1997.9.8.1735"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "word2vec",
+      "nome": "word2vec",
+      "organizacao": "Google (Mikolov et al.)",
+      "ano": 2013,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (gensim)",
+      "resumo": "Embeddings de palavras treinados por previsão de contexto (CBOW/Skip-gram).",
+      "fontes": [
+        "https://arxiv.org/abs/1301.3781"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "glove",
+      "nome": "GloVe",
+      "organizacao": "Stanford (Pennington, Socher, Manning)",
+      "ano": 2014,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (vetores pré-treinados disponíveis)",
+      "resumo": "Embeddings de palavras a partir de estatísticas globais de coocorrência.",
+      "fontes": [
+        "https://nlp.stanford.edu/projects/glove/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "elmo",
+      "nome": "ELMo",
+      "organizacao": "AllenNLP (Peters et al.)",
+      "ano": 2018,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (pesos publicados; uso raro hoje)",
+      "resumo": "Representações contextuais profundas com LSTM bidirecional.",
+      "fontes": [
+        "https://arxiv.org/abs/1802.05365"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "transformer",
+      "nome": "Transformer (Attention Is All You Need)",
+      "organizacao": "Google (Vaswani et al.)",
+      "ano": 2017,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (arquitetura base de praticamente todos os LLMs atuais)",
+      "resumo": "Arquitetura baseada só em atenção; substituiu RNNs em NLP.",
+      "fontes": [
+        "https://arxiv.org/abs/1706.03762"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "gpt-1",
+      "nome": "GPT-1",
+      "organizacao": "OpenAI",
+      "ano": 2018,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (pesos publicados; interesse histórico)",
+      "resumo": "Pré-treino generativo não supervisionado + ajuste fino supervisionado num Transformer decoder.",
+      "fontes": [
+        "https://openai.com/index/language-unsupervised/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "bert",
+      "nome": "BERT",
+      "organizacao": "Google (Devlin et al.)",
+      "ano": 2018,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (muito usado para classificação, busca e embeddings)",
+      "resumo": "Transformer encoder bidirecional pré-treinado com mascaramento de palavras.",
+      "fontes": [
+        "https://arxiv.org/abs/1810.04805"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "gpt-2",
+      "nome": "GPT-2",
+      "organizacao": "OpenAI",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (openai-community/gpt2 no Hugging Face)",
+      "resumo": "LM de até 1,5 bi de parâmetros; mostrou geração fluente e multitarefa zero-shot.",
+      "fontes": [
+        "https://huggingface.co/openai-community/gpt2"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "xlnet",
+      "nome": "XLNet",
+      "organizacao": "CMU/Google",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim",
+      "resumo": "Pré-treino autorregressivo com permutação de ordem.",
+      "fontes": [
+        "https://arxiv.org/abs/1906.08237"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "roberta",
+      "nome": "RoBERTa",
+      "organizacao": "Meta AI",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim",
+      "resumo": "BERT retreinado com receita mais robusta (mais dados, sem NSP).",
+      "fontes": [
+        "https://arxiv.org/abs/1907.11692"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "distilbert",
+      "nome": "DistilBERT",
+      "organizacao": "Hugging Face",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (muito usado por ser leve)",
+      "resumo": "BERT destilado: ~40% menor e ~60% mais rápido.",
+      "fontes": [
+        "https://arxiv.org/abs/1910.01108"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "albert",
+      "nome": "ALBERT",
+      "organizacao": "Google/TTIC",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim",
+      "resumo": "BERT com compartilhamento de parâmetros e fatoração de embeddings.",
+      "fontes": [
+        "https://arxiv.org/abs/1909.11942"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "bart",
+      "nome": "BART",
+      "organizacao": "Meta AI",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim",
+      "resumo": "Autoencoder de sequência com denoising; forte em resumo e tradução.",
+      "fontes": [
+        "https://arxiv.org/abs/1910.13461"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "t5",
+      "nome": "T5",
+      "organizacao": "Google",
+      "ano": 2019,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (t5, flan-t5 no Hugging Face)",
+      "resumo": "Toda tarefa de NLP como texto→texto num encoder-decoder.",
+      "fontes": [
+        "https://arxiv.org/abs/1910.10683"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "electra",
+      "nome": "ELECTRA",
+      "organizacao": "Stanford/Google",
+      "ano": 2020,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim",
+      "resumo": "Pré-treino por detecção de tokens substituídos; muito eficiente em amostras.",
+      "fontes": [
+        "https://arxiv.org/abs/2003.10555"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "gpt-3",
+      "nome": "GPT-3",
+      "organizacao": "OpenAI",
+      "ano": 2020,
+      "categoria": "classico",
+      "aberto": false,
+      "existe_hoje": "descontinuado como produto original; a família evoluiu",
+      "resumo": "175 bi de parâmetros; popularizou few-shot in-context learning.",
+      "fontes": [
+        "https://arxiv.org/abs/2005.14165"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "gpt-j",
+      "nome": "GPT-J-6B",
+      "organizacao": "EleutherAI",
+      "ano": 2021,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (EleutherAI/gpt-j-6b no Hugging Face)",
+      "resumo": "LLM aberto de 6 bi de parâmetros, alternativa livre ao GPT-3 da época.",
+      "fontes": [
+        "https://huggingface.co/EleutherAI/gpt-j-6b"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "chinchilla",
+      "nome": "Chinchilla",
+      "organizacao": "DeepMind",
+      "ano": 2022,
+      "categoria": "classico",
+      "aberto": false,
+      "existe_hoje": "apenas o artigo (lei de escala)",
+      "resumo": "Mostrou que modelos deviam treinar com muito mais tokens por parâmetro (≈20:1).",
+      "fontes": [
+        "https://arxiv.org/abs/2203.15556"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "instructgpt",
+      "nome": "InstructGPT",
+      "organizacao": "OpenAI",
+      "ano": 2022,
+      "categoria": "classico",
+      "aberto": false,
+      "existe_hoje": "método (RLHF) amplamente adotado",
+      "resumo": "Alinhamento por feedback humano (RLHF): base do ChatGPT.",
+      "fontes": [
+        "https://arxiv.org/abs/2203.02155"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "opt",
+      "nome": "OPT",
+      "organizacao": "Meta AI",
+      "ano": 2022,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim",
+      "resumo": "Família de LMs abertos de 125M a 175B de parâmetros.",
+      "fontes": [
+        "https://arxiv.org/abs/2205.01068"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "bloom",
+      "nome": "BLOOM",
+      "organizacao": "BigScience",
+      "ano": 2022,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (bigscience/bloom no Hugging Face)",
+      "resumo": "LLM aberto multilíngue de 176 bi de parâmetros (46 idiomas).",
+      "fontes": [
+        "https://arxiv.org/abs/2211.05100"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "llama-1",
+      "nome": "LLaMA",
+      "organizacao": "Meta AI",
+      "ano": 2023,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (superado, mas base de todo o ecossistema aberto)",
+      "resumo": "LMs de 7B–65B treinados em dados públicos; iniciou a onda de modelos abertos.",
+      "fontes": [
+        "https://arxiv.org/abs/2302.13971"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "mistral-7b",
+      "nome": "Mistral 7B",
+      "organizacao": "Mistral AI",
+      "ano": 2023,
+      "categoria": "classico",
+      "aberto": true,
+      "existe_hoje": "sim (Apache-2.0)",
+      "resumo": "7B com atenção por janela deslizante e GQA; superou modelos maiores da época.",
+      "fontes": [
+        "https://arxiv.org/abs/2310.06825"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "claude-5",
+      "nome": "Claude (Fable 5.1, Opus 5, Sonnet 5, Haiku 4.5)",
+      "organizacao": "Anthropic",
+      "ano": 2026,
+      "categoria": "fronteira",
+      "aberto": false,
+      "existe_hoje": "sim (IDs de API: claude-fable-5-1, claude-opus-5, claude-sonnet-5, claude-haiku-4-5-20251001)",
+      "resumo": "Família mais recente da Anthropic segundo o ambiente em que o Samuel foi desenvolvido.",
+      "fontes": [
+        "https://docs.anthropic.com/en/docs/about-claude/models"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "alta"
+    },
+    {
+      "id": "gpt-oss",
+      "nome": "gpt-oss-20b / gpt-oss-120b",
+      "organizacao": "OpenAI",
+      "ano": 2025,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (Apache-2.0; disponível no Groq, usado pelo roteador do Samuel)",
+      "resumo": "Modelos de raciocínio com pesos abertos; nível de esforço de raciocínio configurável.",
+      "fontes": [
+        "https://openai.com/index/introducing-gpt-oss/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "gpt-5",
+      "nome": "GPT-5",
+      "organizacao": "OpenAI",
+      "ano": 2025,
+      "categoria": "fronteira",
+      "aberto": false,
+      "existe_hoje": "sim (sucessores podem existir — confira o site do fabricante)",
+      "resumo": "Modelo de fronteira da OpenAI lançado em ago/2025.",
+      "fontes": [
+        "https://openai.com/index/introducing-gpt-5/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "gemini",
+      "nome": "Gemini 2.5 / 3.x",
+      "organizacao": "Google DeepMind",
+      "ano": 2025,
+      "categoria": "fronteira",
+      "aberto": false,
+      "existe_hoje": "sim (versões 3.x citadas por agregadores; não confirmadas no site do Google nesta verificação)",
+      "resumo": "Família multimodal com contexto longo; usada pelo Samuel via camada gratuita da API.",
+      "fontes": [
+        "https://ai.google.dev/gemini-api/docs/models"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "grok",
+      "nome": "Grok 4",
+      "organizacao": "xAI",
+      "ano": 2025,
+      "categoria": "fronteira",
+      "aberto": false,
+      "existe_hoje": "sim",
+      "resumo": "Modelo de fronteira da xAI lançado em jul/2025.",
+      "fontes": [
+        "https://x.ai/news/grok-4"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "llama-4",
+      "nome": "Llama 4",
+      "organizacao": "Meta AI",
+      "ano": 2025,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (licença comunitária Meta, com restrições)",
+      "resumo": "Família MoE multimodal (Scout, Maverick) lançada em abr/2025.",
+      "fontes": [
+        "https://ai.meta.com/blog/llama-4-multimodal-intelligence/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "qwen3",
+      "nome": "Qwen3 (e sucessores)",
+      "organizacao": "Alibaba",
+      "ano": 2025,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (Apache-2.0 na maioria dos tamanhos)",
+      "resumo": "Família densa e MoE com modo de raciocínio alternável.",
+      "fontes": [
+        "https://qwenlm.github.io/blog/qwen3/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "deepseek",
+      "nome": "DeepSeek (V3, R1 e sucessores)",
+      "organizacao": "DeepSeek",
+      "ano": 2025,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (V4 citado por agregadores; não confirmado nesta verificação)",
+      "resumo": "MoE de raciocínio com pesos abertos (MIT); R1 popularizou RL para raciocínio.",
+      "fontes": [
+        "https://github.com/deepseek-ai/DeepSeek-R1"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "gemma",
+      "nome": "Gemma 3 (e sucessores)",
+      "organizacao": "Google",
+      "ano": 2025,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (roda localmente; bom para o hardware do Samuel)",
+      "resumo": "Modelos abertos leves derivados da pesquisa do Gemini.",
+      "fontes": [
+        "https://ai.google.dev/gemma"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "phi-4",
+      "nome": "Phi-4",
+      "organizacao": "Microsoft",
+      "ano": 2024,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (MIT)",
+      "resumo": "Modelo pequeno (14B) focado em raciocínio, treinado com dados sintéticos.",
+      "fontes": [
+        "https://arxiv.org/abs/2412.08905"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "mistral-large",
+      "nome": "Mistral Large / Medium",
+      "organizacao": "Mistral AI",
+      "ano": 2025,
+      "categoria": "fronteira",
+      "aberto": false,
+      "existe_hoje": "sim",
+      "resumo": "Modelos comerciais da Mistral (Europa); pesos abertos nas famílias menores.",
+      "fontes": [
+        "https://docs.mistral.ai/getting-started/models/"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    },
+    {
+      "id": "glm",
+      "nome": "GLM-4.5 (e sucessores)",
+      "organizacao": "Zhipu AI / Z.ai",
+      "ano": 2025,
+      "categoria": "open-weights",
+      "aberto": true,
+      "existe_hoje": "sim (GLM-5.x citado por agregadores; não confirmado nesta verificação)",
+      "resumo": "Família MoE com foco em agentes e código; pesos abertos.",
+      "fontes": [
+        "https://z.ai/blog/glm-4.5"
+      ],
+      "verificado_em": "2026-09-20",
+      "confianca": "media"
+    }
+  ]
+}

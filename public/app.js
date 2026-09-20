@@ -11,11 +11,129 @@ const state = {
   ttsEnabled: localStorage.getItem('ttsEnabled') !== 'false',
   micDevice:  parseInt(localStorage.getItem('micDevice') || '-1'),
   vadThreshold: parseFloat(localStorage.getItem('vadThreshold') || '0.01'),
+  micSens:    parseFloat(localStorage.getItem('micSens') || '1.0'),   // ganho do microfone (0.5–3.0×)
+  autoSend:   localStorage.getItem('autoSend') === 'true',            // envio automático após silêncio
+  autoSendMs: parseInt(localStorage.getItem('autoSendMs') || '2000'), // duração do silêncio (ms)
   calibrated: localStorage.getItem('micCalibrated') === 'true',
   voice:      localStorage.getItem('voice') || 'faber',
   sessionId:  localStorage.getItem('samuelSessionId') || makeSessionId(),
   mode:       'chat',
+  // Sessão de voz DUPLEX contínua (viva.js): ouve enquanto o Samuel fala,
+  // envia por fim de turno (VAD) e interrompe por voz (barge-in real).
+  duplexMode: localStorage.getItem('duplexMode') === 'true',
 };
+
+// ─── Sessão de voz duplex (VAD + barge-in) ────────────
+let _duplex = null;
+
+async function initDuplex() {
+  if (_duplex) return _duplex;
+  if (!window.SamuelDuplex) { addNotice('⚠ Módulo de voz duplex não carregou.'); return null; }
+  try {
+    _duplex = window.SamuelDuplex.create({
+      ws: state.ws,
+      turnEndMs: parseInt(localStorage.getItem('duplexTurnEndMs') || '700', 10),
+      closeDelayMs: parseInt(localStorage.getItem('duplexCloseDelayMs') || '350', 10),
+      micSens: state.micSens,
+    });
+
+    // Turno fechado pelo VAD → mesmo caminho do sendMessage (UI + fila + WS)
+    _duplex.on('turn', ({ text }) => {
+      _voiceMetrics.turns++;
+      window.VoiceMode?.updateVoiceMetrics?.();
+      addMessage('user', text);
+      hideWelcome();
+      setGenerating(true);
+    });
+
+    _duplex.on('barge_in', () => {
+      window.SFX?.interrupt?.();
+      window.dispatchEvent(new Event('samuel-barge-in')); // pulso visual no Voice Mode
+      _voiceMetrics.bargeIns++;
+      window.VoiceMode?.updateVoiceMetrics?.();
+      if (window.VoiceMode?.isOpen()) {
+        window.VoiceMode.setHint('Interrompi — pode falar, estou ouvindo.');
+        window.VoiceMode.setState('listening');
+      }
+    });
+
+    _duplex.on('transcript', (text) => {
+      if (window.VoiceMode?.isOpen()) window.VoiceMode.setTranscript(text, { live: true });
+      else if (state.recording || _duplex?.enabled) {
+        voiceTranscript.textContent = text;
+      }
+    });
+
+    _duplex.on('state', (s) => {
+      if (!window.VoiceMode?.isOpen()) return;
+      if (s === 'listening')      { window.VoiceMode.setState('listening'); window.VoiceMode.setHint('Ouvindo... pode falar.'); }
+      else if (s === 'thinking')  window.VoiceMode.setState('thinking');
+      else if (s === 'speaking')  window.VoiceMode.setState('speaking');
+    });
+
+    _duplex.on('error', (err) => {
+      console.warn('[Duplex]', err);
+    });
+
+    return _duplex;
+  } catch (e) {
+    console.error('[Duplex] init:', e);
+    addNotice(`⚠ Voz duplex: ${e.message}`);
+    return null;
+  }
+}
+
+async function startDuplex() {
+  const d = await initDuplex();
+  if (!d) return false;
+  try {
+    d.setWebSocket(state.ws);
+    await d.start();
+    addNotice('🎙️ Voz contínua ativa — fale a qualquer momento. Fale por cima para interromper.');
+    window.SFX?.confirm?.();
+    return true;
+  } catch (e) {
+    const msg = e.message === 'SEM_SECURE_CONTEXT'
+      ? 'Acesse via <strong>HTTPS</strong> (https://localhost:5443) para a voz contínua.'
+      : e.message === 'SEM_SPEECH_RECOGNITION'
+        ? 'Use Chrome ou Edge para a voz contínua.'
+        : `Voz duplex: ${e.message}`;
+    addNotice(`⚠ ${msg}`);
+    return false;
+  }
+}
+
+function stopDuplex(silent = false) {
+  _duplex?.stop();
+  if (!silent) addNotice('Voz contínua desativada.');
+}
+
+// Estado do assistente falando → duplex libera/evita barge-in automático
+function _notifyDuplexSpeaking(active) {
+  _duplex?.setAssistantSpeaking(!!active);
+}
+window.__samuelSessionId = state.sessionId;
+window.__samuelVoice = state.voice;
+
+// ─── Métricas de voz (TTFA e turnos) ──────────────────
+// Painel exibido no Voice Mode: latência até o 1º áudio, turnos, barge-ins.
+const _voiceMetrics = { ttfa: [], firstToken: 0, turns: 0, bargeIns: 0, lastUpdate: 0 };
+window.__voiceMetrics = _voiceMetrics; // painel do Voice Mode lê daqui
+
+function _pushTTFA(ms) {
+  _voiceMetrics.ttfa.push(ms);
+  if (_voiceMetrics.ttfa.length > 20) _voiceMetrics.ttfa.shift(); // últimas 20
+  _voiceMetrics.lastUpdate = Date.now();
+  window.VoiceMode?.updateVoiceMetrics?.();
+}
+
+setInterval(() => {
+  // Reflete stats do duplex (turnos/barge-ins) para o painel
+  if (_duplex?.stats) {
+    _voiceMetrics.turns = _duplex.stats.turns;
+    _voiceMetrics.bargeIns = _duplex.stats.bargeIns;
+  }
+}, 1000);
 
 async function exchangeAccessCode(code) {
   if (!code) return false;
@@ -102,6 +220,55 @@ async function loadSettings() {
       state.micDevice = parseInt(s.micDevice);
       localStorage.setItem('micDevice', s.micDevice);
     }
+
+    // Auto-envio por silêncio (voz)
+    if (s.autoSend !== undefined) {
+      state.autoSend = s.autoSend === 'true';
+      localStorage.setItem('autoSend', String(state.autoSend));
+      const asToggle = $('autoSendToggle');
+      if (asToggle) asToggle.checked = state.autoSend;
+    }
+
+    // Sessão de voz duplex contínua (VAD + barge-in por voz)
+    if (s.duplexMode !== undefined) {
+      state.duplexMode = s.duplexMode === 'true';
+      localStorage.setItem('duplexMode', String(state.duplexMode));
+      const dToggle = $('duplexToggle');
+      if (dToggle) dToggle.checked = state.duplexMode;
+    }
+
+    // Sensibilidade do microfone (ganho aplicado no orb via GainNode)
+    if (s.micSens !== undefined) {
+      const v = parseFloat(s.micSens);
+      if (Number.isFinite(v) && v >= 0.5 && v <= 3) {
+        state.micSens = v;
+        localStorage.setItem('micSens', String(v));
+        window.micGainValue = v;
+        const sl = $('micSensSlider'), lbl = $('micSensValue');
+        if (sl) sl.value = String(v);
+        if (lbl) lbl.textContent = `${v.toFixed(1)}×`;
+      }
+    }
+    // Sessões fixadas (pins) — sincroniza com o servidor
+    if (s.pinnedSessions !== undefined) {
+      try {
+        const arr = JSON.parse(s.pinnedSessions);
+        if (Array.isArray(arr)) {
+          _pinnedSessions = new Set(arr);
+          localStorage.setItem('pinnedSessions', JSON.stringify(arr));
+        }
+      } catch { /* valor inválido — mantém localStorage */ }
+    }
+
+    // Visibilidade da barra rápida
+    if (s.quickBarVisible !== undefined) {
+      const visible = s.quickBarVisible !== 'false';
+      localStorage.setItem('quickBarVisible', String(visible));
+      const qb = $('quickBar');
+      if (qb) qb.dataset.visible = String(visible);
+      const qbt = $('quickBarToggle');
+      if (qbt) qbt.checked = visible;
+    }
   } catch { /* usa localStorage como fallback */ }
 }
 
@@ -167,6 +334,122 @@ if (ttsToggle) {
     saveSetting('ttsEnabled', state.ttsEnabled);
   });
 }
+
+// ─── Microfone: auto-envio + sensibilidade ────────────
+const autoSendToggle = $('autoSendToggle');
+if (autoSendToggle) {
+  autoSendToggle.checked = state.autoSend;
+  autoSendToggle.addEventListener('change', () => {
+    state.autoSend = autoSendToggle.checked;
+    saveSetting('autoSend', state.autoSend);
+    addNotice(state.autoSend
+      ? '🎙️ Auto-envio <b>ativado</b> — a fala é enviada sozinha após o silêncio.'
+      : '🎙️ Auto-envio <b>desativado</b> — revise e tecle <b>Enter</b> para enviar.');
+  });
+}
+
+const micSensSlider = $('micSensSlider');
+if (micSensSlider) {
+  const lbl = $('micSensValue');
+  micSensSlider.value = String(state.micSens);
+  if (lbl) lbl.textContent = `${state.micSens.toFixed(1)}×`;
+  // input: aplica em tempo real (orb + detecção); change: persiste
+  micSensSlider.addEventListener('input', () => {
+    state.micSens = parseFloat(micSensSlider.value) || 1.0;
+    if (lbl) lbl.textContent = `${state.micSens.toFixed(1)}×`;
+    window.micGainValue = state.micSens;
+    try {
+      const g = window.VoiceMode?.getMicGain?.();
+      if (g) g.gain.value = state.micSens;
+    } catch { /* ok */ }
+  });
+  micSensSlider.addEventListener('change', () => saveSetting('micSens', state.micSens));
+}
+
+// ─── Modo karaoke (Voice Mode) ────────────────────────
+const karaokeToggle = $('karaokeToggle');
+if (karaokeToggle) {
+  karaokeToggle.checked = localStorage.getItem('karaoke') !== 'false';
+  karaokeToggle.addEventListener('change', () => saveSetting('karaoke', karaokeToggle.checked));
+}
+
+// ─── Barra de ferramentas rápidas ─────────────────────
+const quickBar = $('quickBar');
+if (quickBar) {
+  quickBar.dataset.visible = String(localStorage.getItem('quickBarVisible') !== 'false');
+  quickBar.querySelectorAll('.quickbar-btn[data-cmd]').forEach(btn => {
+    btn.addEventListener('click', () => sendMessage(btn.dataset.cmd));
+  });
+  $('quickBarVoice')?.addEventListener('click', () => window.VoiceMode?.open());
+  $('quickBarHide')?.addEventListener('click', () => {
+    quickBar.dataset.visible = 'false';
+    saveSetting('quickBarVisible', 'false');
+  });
+
+  // Drag-and-drop via Pointer Events (mouse + toque)
+  const drag = $('quickBarDrag');
+  if (drag) {
+    let dragging = false, dx = 0, dy = 0;
+    drag.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      try { drag.setPointerCapture(e.pointerId); } catch { /* ok */ }
+      const r = quickBar.getBoundingClientRect();
+      dx = e.clientX - r.left;
+      dy = e.clientY - r.top;
+      quickBar.style.left = r.left + 'px';
+      quickBar.style.top = r.top + 'px';
+      quickBar.style.bottom = 'auto';
+      quickBar.style.transform = 'none';
+    });
+    drag.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      quickBar.style.left = Utils.clamp(e.clientX - dx, 4, window.innerWidth - quickBar.offsetWidth - 4) + 'px';
+      quickBar.style.top = Utils.clamp(e.clientY - dy, 4, window.innerHeight - quickBar.offsetHeight - 4) + 'px';
+    });
+    drag.addEventListener('pointerup', () => { dragging = false; });
+    drag.addEventListener('pointercancel', () => { dragging = false; });
+  }
+}
+
+const quickBarToggle = $('quickBarToggle');
+if (quickBarToggle) {
+  quickBarToggle.checked = localStorage.getItem('quickBarVisible') !== 'false';
+  quickBarToggle.addEventListener('change', () => {
+    const visible = quickBarToggle.checked;
+    localStorage.setItem('quickBarVisible', String(visible));
+    if (quickBar) quickBar.dataset.visible = String(visible);
+    saveSetting('quickBarVisible', visible);
+  });
+}
+
+// ─── Onboarding (primeira visita) ─────────────────────
+(function initOnboarding() {
+  const overlay = $('onboardingOverlay');
+  if (!overlay || localStorage.getItem('onboardingDone') === 'true') return;
+  overlay.hidden = false;
+
+  let step = 0;
+  const slides = overlay.querySelectorAll('.onboarding-slide');
+  const total = slides.length;
+  const stepEl = $('obStep');
+  const dots = $('obDots')?.children;
+  const next = $('obNext');
+
+  const show = (i) => {
+    step = i;
+    slides.forEach(s => s.classList.toggle('active', Number(s.dataset.slide) === i));
+    if (stepEl) stepEl.textContent = `${i + 1} / ${total}`;
+    if (dots) [...dots].forEach((d, j) => d.classList.toggle('active', j === i));
+    if (next) next.textContent = i === total - 1 ? 'Começar 🚀' : 'Próximo →';
+  };
+  const finish = () => {
+    overlay.hidden = true;
+    localStorage.setItem('onboardingDone', 'true');
+  };
+
+  next?.addEventListener('click', () => (step >= total - 1 ? finish() : show(step + 1)));
+  $('obSkip')?.addEventListener('click', finish);
+})();
 
 // ─── Carrega microfones ───────────────────────────────
 async function loadMicDevices() {
@@ -264,7 +547,7 @@ function getWSUrl() {
 
 function connect() {
   state.ws = new WebSocket(getWSUrl());
-  state.ws.onopen    = () => { state.connected = true;  setStatus('connected', 'ONLINE'); };
+  state.ws.onopen    = () => { state.connected = true;  setStatus('connected', 'ONLINE'); if (_duplex) _duplex.setWebSocket(state.ws); };
   state.ws.onclose   = () => { state.connected = false; setGenerating(false); setStatus('disconnected', 'OFFLINE'); setTimeout(connect, 3000); };
   state.ws.onmessage = (ev) => {
     try {
@@ -296,10 +579,16 @@ function bgState(s) {
 
 function handleMsg(data) {
   switch (data.type) {
+    case 'navigate': {
+      // Comando "modo holograma" / "voltar ao chat": só rotas internas conhecidas (nunca uma URL vinda da rede).
+      if (['/', '/holo.html'].includes(data.to)) setTimeout(() => { location.href = data.to; }, 700);
+      break;
+    }
     case 'welcome':
       if (data.sessionId) {
         state.sessionId = data.sessionId;
         localStorage.setItem('samuelSessionId', data.sessionId);
+        window.__samuelSessionId = state.sessionId;
         updateModeChip();
       }
       break;
@@ -312,6 +601,9 @@ function handleMsg(data) {
       break;
     case 'update':
       updateThinking(data.message || 'EXECUTANDO...');
+      break;
+    case 'media_progress':
+      showMediaProgress(data);
       break;
     case 'router_status':
       if (!data.sessionId || data.sessionId === state.sessionId) {
@@ -334,9 +626,15 @@ function handleMsg(data) {
       $('whisperBtn')?.classList.remove('recording');
       voiceBar.classList.remove('active');
       if (data.success && data.text) {
-        // NÃO auto-envia — você revisa e tecla ENTER (chat ou modo imersivo)
         voiceTranscript.textContent = data.text;
         window.cellsBg?.setState('idle');
+        // Auto-envio ativado: despacha direto (com confirmação sonora)
+        if (state.autoSend) {
+          window.SFX?.confirm?.();
+          sendMessage(data.text);
+          return;
+        }
+        // Sem auto-envio: você revisa e tecla ENTER (chat ou modo imersivo)
         if (window.VoiceMode?.isOpen()) {
           // Modo imersivo: usa SÓ o orb (não polui o campo do chat)
           window._vmPendingText = data.text;
@@ -360,6 +658,7 @@ function handleMsg(data) {
       break;
     case 'generation_cancelled':
       removeThinking();
+      clearMediaProgress();
       logoCore.classList.remove('thinking');
       setGenerating(false);
       setStatus('connected', 'ONLINE');
@@ -374,16 +673,28 @@ function handleMsg(data) {
         addNotice('Wake word detectada. Pode falar pelo microfone.');
       }
       break;
+    case 'voice_metrics':
+      // Telemetria server-side: TTFA + 1º token deste turno
+      if (data.ttfaMs) _pushTTFA(data.ttfaMs);
+      if (data.firstTokenMs) _voiceMetrics.firstToken = data.firstTokenMs;
+      break;
     case 'stream_token':
       removeThinking();
       appendStreamToken(data.token);
+      // Modo karaoke: resposta aparece palavra por palavra no transcript do orb
+      if (window.VoiceMode?.isOpen() && (localStorage.getItem('karaoke') !== 'false')) {
+        window.VoiceMode.setState('speaking');
+        window.VoiceMode.appendKaraokeToken(data.token);
+      }
       bgState('speaking');   // fundo → laranja
       break;
     case 'response':
       removeThinking();
+      clearMediaProgress();
       setGenerating(false);
       logoCore.classList.remove('thinking');
       setStatus('connected', 'ONLINE');
+      if (window.VoiceMode?.isOpen()) window.VoiceMode.finalizeKaraoke();
       if (_streamingEl) {
         finalizeStreamingMessage(data.toolsUsed, data.media);
       } else {
@@ -398,6 +709,7 @@ function handleMsg(data) {
       break;
     case 'error':
       removeThinking();
+      clearMediaProgress();
       setGenerating(false);
       logoCore.classList.remove('thinking');
       setStatus('connected', 'ONLINE');
@@ -409,10 +721,37 @@ function handleMsg(data) {
 // ─── TTS ──────────────────────────────────────────────
 let _currentAudio = null;
 
-function playAudioBase64(base64, mime = 'audio/mpeg') {
+// Fila de áudio — chunks TTS por frase tocam em sequência, sem interromper
+// o anterior (o servidor agora envia vários chunks por resposta).
+const _audioQueue = [];
+let _playingAudio = false;
+
+function enqueueAudio(base64, mime = 'audio/mpeg') {
+  _audioQueue.push({ base64, mime });
+  if (!_playingAudio) _playNextAudio();}
+
+function _drainAudioQueue() {
+  _playingAudio = false;
+  _currentAudio = null;
+  _notifyDuplexSpeaking(false); // fila vazia → duplex volta a ouvir sem barge-in
+  if (_audioQueue.length > 0) {
+    _playNextAudio();
+  } else if (window.VoiceMode?.isOpen()) {
+    window.VoiceMode.setState('idle');
+    window.VoiceMode.setTranscript(_duplex?.active ? 'Ouvindo...' : 'Toque no microfone para falar');
+    window.VoiceMode.setHint(_duplex?.active ? 'Voz contínua ativa — apenas fale.' : 'Clique no microfone ou tecle Enter quando quiser falar novamente');
+  }
+}
+
+function _playNextAudio() {
+  const next = _audioQueue.shift();
+  if (!next) { _drainAudioQueue(); return; }
+  _playingAudio = true;
+  _playAudioBlob(next.base64, next.mime);
+}
+
+function _playAudioBlob(base64, mime = 'audio/mpeg') {
   try {
-    // Para áudio anterior se ainda estiver tocando
-    if (_currentAudio) { _currentAudio.pause(); _currentAudio = null; }
     window.VoiceMode?.unlockAudio?.();
     const bytes  = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
     const blob   = new Blob([bytes], { type: mime });
@@ -420,14 +759,12 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
     const audio  = new Audio(url);
     audio.volume = 1.0;
     audio.onended = () => {
-      URL.revokeObjectURL(url); _currentAudio = null;
-      if (window.VoiceMode?.isOpen()) {
-        window.VoiceMode.setState('idle');
-        window.VoiceMode.setTranscript('Toque no microfone para falar');
-        window.VoiceMode.setHint('Clique no microfone ou tecle Enter quando quiser falar novamente');
-      }
+      URL.revokeObjectURL(url);
+      _playNextAudio(); // toca o próximo chunk da fila (ou libera a fila)
     };
+    audio.onerror = () => { URL.revokeObjectURL(url); _playNextAudio(); };
     _currentAudio = audio;
+    _notifyDuplexSpeaking(true);   // falando → duplex monitora barge-in por voz
     if (window.VoiceMode?.isOpen()) {
       window.VoiceMode.connectAudioElement(audio);
       window.VoiceMode.setState('speaking');
@@ -438,8 +775,14 @@ function playAudioBase64(base64, mime = 'audio/mpeg') {
         window.VoiceMode?.setTranscript('🔊 Toque na tela para ouvir a voz');
         addNotice('🔊 Clique na página para habilitar o áudio do navegador.');
       }
+      _drainAudioQueue();
     });
-  } catch (e) { console.warn('[TTS]', e.message); }
+  } catch (e) { console.warn('[TTS]', e.message); _drainAudioQueue(); }
+}
+
+// Compat: chamadas avulsas (testes de voz, alertas) passam pela fila também
+function playAudioBase64(base64, mime = 'audio/mpeg') {
+  enqueueAudio(base64, mime);
 }
 
 // ─── STT — Microfone ──────────────────────────────────
@@ -493,30 +836,48 @@ function beginRecognition() {
   };
 
   let silenceTimer = null;
+  let autoSent = false; // true quando o auto-envio já despachou a mensagem
+
   recognition.onresult = (ev) => {
     let final = '', interim = '';
     for (const r of ev.results) {
       if (r.isFinal) final += r[0].transcript;
       else interim += r[0].transcript;
     }
-    const text = (final || interim).trim();
-    if (text) {
-      messageInput.value = text;
-      autoResize();
-      if (voiceTranscript) voiceTranscript.textContent = text;
-      if (final) voiceLabel.textContent = '✓ CONFIRMADO';
-      clearTimeout(silenceTimer);
-      // Pausa generosa para não cortar a fala prematuramente
-      silenceTimer = setTimeout(() => {
-        try { recognition.stop(); } catch {}
-      }, 4500);
+    // Texto ao vivo no chat: parciais aparecem com marcador, finais confirmados
+    if (final) {
+      messageInput.value = final.trim();
+      voiceLabel.textContent = '✓ CONFIRMADO';
+    } else if (interim) {
+      messageInput.value = interim.trim();
+      voiceLabel.textContent = 'CAPTANDO... *';
     }
+    const text = messageInput.value.trim();
+    if (!text) return;
+    if (voiceTranscript) voiceTranscript.textContent = text;
+    autoResize();
+
+    // Auto-envio ativado: ~2s de silêncio enviam direto (sem revisão).
+    // Sem auto-envio: pausa generosa (4,5s) apenas para encerrar a escuta.
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(() => {
+      try { recognition.stop(); } catch { /* ok */ }
+      if (state.autoSend && state.connected && messageInput.value.trim()) {
+        autoSent = true;
+        window.SFX?.confirm?.();
+        const toSend = messageInput.value.trim();
+        messageInput.value = '';
+        autoResize();
+        sendMessage(toSend);
+      }
+    }, state.autoSend ? (state.autoSendMs > 0 ? state.autoSendMs : 2000) : 4500);
   };
 
   recognition.onend = () => {
     clearTimeout(silenceTimer);
     const text = messageInput.value.trim();
     stopRecording();
+    if (autoSent) return; // já foi enviado automaticamente
     if (text) {
       messageInput.focus();
       window.cellsBg?.setState('idle');
@@ -723,12 +1084,18 @@ $('calibratorOverlay').addEventListener('click', e => {
 });
 
 // ─── Enviar mensagem ──────────────────────────────────
+// interruptSamuel() é top-level function → já vira window.interruptSamuel,
+// e é assim que o módulo duplex (public/voice/duplex.js) a chama no barge-in.
+
 function stopCurrentAudio() {
+  _audioQueue.length = 0; // descarta chunks pendentes (barge-in)
   if (_currentAudio) {
     _currentAudio.pause();
     _currentAudio.currentTime = 0;
     _currentAudio = null;
   }
+  _playingAudio = false;
+  _notifyDuplexSpeaking(false); // fala cortada → duplex volta a ouvir
 }
 
 function interruptSamuel(reason = 'barge_in') {
@@ -803,8 +1170,11 @@ function hideWelcome() {
 }
 
 function safeMediaUrl(value) {
+  const raw = String(value || '');
+  // Mídia servida pelo próprio Samuel (/media/:hash.ext) — sempre confiável.
+  if (raw.startsWith('/media/')) return raw;
   try {
-    const url = new URL(String(value || ''));
+    const url = new URL(raw);
     return url.protocol === 'https:' ? url.toString() : null;
   } catch { return null; }
 }
@@ -831,18 +1201,125 @@ function appendMedia(wrap, media = []) {
       preview = document.createElement('img');
       preview.loading = 'lazy';
       preview.alt = 'Imagem gerada pelo Samuel';
+      // Blur-reveal: imagem desfocada que ganha foco quando carrega — o mesmo
+      // efeito dos grandes chats de IA.
+      preview.classList.add('media-reveal');
+      preview.addEventListener('load', () => preview.classList.add('loaded'), { once: true });
     }
     preview.src = item.url;
+    // Lightbox: clique amplia a mídia sobre a tela inteira.
+    preview.addEventListener('click', () => openLightbox(item.url, item.type));
+    if (item.type === 'image') {
+      preview.style.cursor = 'zoom-in';
+    }
+    const meta = document.createElement('div');
+    meta.className = 'media-meta';
+    const provider = document.createElement('span');
+    provider.className = 'media-provider';
+    provider.textContent = `◈ ${item.provider || 'samuel'}`;
     const open = document.createElement('a');
     open.href = item.url;
     open.target = '_blank';
     open.rel = 'noopener noreferrer';
-    open.textContent = item.type === 'video' ? 'Abrir vídeo' : 'Abrir imagem';
-    card.append(preview, open);
+    open.textContent = item.type === 'video' ? 'Abrir vídeo ↗' : 'Abrir imagem ↗';
+    meta.append(provider, open);
+    card.append(preview, meta);
     gallery.appendChild(card);
   });
   wrap.appendChild(gallery);
 }
+
+// ─── Mídia em tempo real (media_progress) ─────────────────────
+// Enquanto uma tool de mídia (gerar_imagem/gerar_video) trabalha, mostra um
+// card com shimmer animado. Quando a resposta chega, o card vira a mídia real.
+function clearMediaProgress() {
+  chatBox.querySelectorAll('.media-progress').forEach(el => {
+    const holder = el.closest('.message') || el;
+    holder.remove();
+  });
+}
+
+function showMediaProgress(data) {
+  // Remove placeholder anterior do mesmo tool para não empilhar
+  const existing = chatBox.querySelector(`.media-progress[data-tool="${data.tool}"]`);
+  const text = String(data.message || 'Gerando mídia...').slice(0, 90);
+
+  if (data.status === 'completed' || data.status === 'failed') {
+    existing?.remove();
+    return;
+  }
+
+  if (existing) {
+    const label = existing.querySelector('.media-progress-label');
+    if (label) label.textContent = text;
+    return;
+  }
+
+  const isVideo = data.tool === 'gerar_video';
+  const el = document.createElement('div');
+  el.className = 'message ai';
+  el.dataset.mediaProgress = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'generated-media';
+  const card = document.createElement('div');
+  card.className = `generated-media-card media-progress ${isVideo ? 'video' : 'image'}`;
+  card.dataset.tool = data.tool || 'gerar_imagem';
+  card.innerHTML = `
+    <div class="media-skeleton ${isVideo ? 'video' : 'image'}">
+      <div class="media-skeleton-shimmer"></div>
+      <div class="media-skeleton-glow"></div>
+      <div class="media-skeleton-icon">${isVideo ? '▶' : '🖼'}</div>
+    </div>
+    <div class="media-progress-bar"><div class="media-progress-fill"></div></div>
+    <div class="media-meta">
+      <span class="media-provider">◈ ${isVideo ? 'vídeo' : 'imagem'} · ${data.provider || 'samuel'}</span>
+      <span class="media-progress-label">${text}</span>
+    </div>
+  `;
+  wrap.appendChild(card);
+  el.appendChild(wrap);
+  chatBox.appendChild(el);
+  scrollBottom();
+}
+
+// ─── Lightbox (visualizar mídia em tela cheia) ────────────────
+let _lightboxEl = null;
+function openLightbox(url, type) {
+  closeLightbox();
+  _lightboxEl = document.createElement('div');
+  _lightboxEl.className = 'media-lightbox';
+  _lightboxEl.innerHTML = `
+    <button class="media-lightbox-close" aria-label="Fechar">✕</button>
+    <div class="media-lightbox-content"></div>
+  `;
+  const content = _lightboxEl.querySelector('.media-lightbox-content');
+  if (type === 'video') {
+    const video = document.createElement('video');
+    video.src = url;
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    content.appendChild(video);
+  } else {
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = 'Mídia gerada pelo Samuel';
+    content.appendChild(img);
+  }
+  _lightboxEl.addEventListener('click', (ev) => {
+    if (ev.target === _lightboxEl) closeLightbox();
+  });
+  _lightboxEl.querySelector('.media-lightbox-close').addEventListener('click', closeLightbox);
+  document.body.appendChild(_lightboxEl);
+  document.body.style.overflow = 'hidden';
+}
+
+function closeLightbox() {
+  _lightboxEl?.remove();
+  _lightboxEl = null;
+  document.body.style.overflow = '';
+}
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeLightbox(); });
 
 function addMessage(role, content, toolsUsed = [], media = []) {
   const wrap   = document.createElement('div');
@@ -877,7 +1354,7 @@ function addMessage(role, content, toolsUsed = [], media = []) {
   appendMedia(wrap, media);
 
   chatBox.appendChild(wrap);
-  scrollBottom();
+  scrollBottom(role === 'user'); // mensagem do usuário sempre rola pro fundo
 }
 
 function addNotice(html) {
@@ -914,7 +1391,23 @@ function setStatus(type, text) {
   statusText.textContent = text;
 }
 
-function scrollBottom() { chatBox.scrollTop = chatBox.scrollHeight; }
+// ─── Auto-scroll inteligente ──────────────────────────
+// Só acompanha o fundo se o usuário já estiver perto dele — não "pula" durante a leitura.
+let _autoScroll = true;
+const _nearBottom = () => chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 140;
+const _scrollBottomBtn = $('scrollBottomBtn');
+chatBox.addEventListener('scroll', Utils.throttle(() => {
+  _autoScroll = _nearBottom();
+  _scrollBottomBtn?.classList.toggle('visible', !_autoScroll);
+}, 120));
+_scrollBottomBtn?.addEventListener('click', () => {
+  _autoScroll = true;
+  chatBox.scrollTo({ top: chatBox.scrollHeight, behavior: 'smooth' });
+});
+function scrollBottom(force = false) {
+  if (!force && !_autoScroll && !_nearBottom()) return;
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
 function autoResize()   { messageInput.style.height = 'auto'; messageInput.style.height = Math.min(messageInput.scrollHeight, 100) + 'px'; }
 function sleep(ms)      { return new Promise(r => setTimeout(r, ms)); }
 
@@ -1011,6 +1504,14 @@ async function loadSkillsList() {
     ${security.length ? `<div class="skill-group-label" style="color:var(--cy-pink);margin-top:8px">🔒 SEGURANÇA (${security.length})</div>${security.map(s=>`<div class="skill-item security-skill" onclick="sendQuick('executa ${s.replace(/_/g,' ')}')">${s}</div>`).join('')}` : ''}
   `;
 }
+
+// Busca de skills com debounce (evita filtrar a cada tecla)
+$('skillsSearch')?.addEventListener('input', Utils.debounce((e) => {
+  const q = e.target.value.toLowerCase().trim();
+  document.querySelectorAll('#skillsList .skill-group-label, #skillsList .skill-item').forEach(el => {
+    el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}, 200));
 
 async function loadModesPanel() {
   const list = $('modesList');
@@ -1464,6 +1965,43 @@ async function checkWhisperAvailable() {
 // ─── Event listeners ──────────────────────────────────
 sendBtn.addEventListener('click', () => state.thinking ? cancelGeneration() : sendMessage());
 $('micBtn').addEventListener('click',   toggleMic);
+
+// Voz DUPLEX: ouve continuamente, envia por fim de turno e interrompe por voz
+$('duplexToggle')?.addEventListener('change', async (e) => {
+  state.duplexMode = e.target.checked;
+  localStorage.setItem('duplexMode', String(state.duplexMode));
+  saveSetting('duplexMode', state.duplexMode);
+  $('duplexCalRows').style.display = state.duplexMode ? 'block' : 'none';
+  if (state.duplexMode) {
+    const ok = await startDuplex();
+    if (!ok) { state.duplexMode = false; e.target.checked = false; localStorage.setItem('duplexMode', 'false'); }
+  } else {
+    stopDuplex();
+  }
+});
+
+// Calibração de latência do turno (visível só com duplex ativo)
+function _syncDuplexCal() {
+  const turn = parseInt($('duplexTurnSlider')?.value || '700', 10);
+  const close = parseInt($('duplexCloseSlider')?.value || '350', 10);
+  if ($('duplexTurnValue')) $('duplexTurnValue').textContent = (turn / 1000).toFixed(1) + 's';
+  if ($('duplexCloseValue')) $('duplexCloseValue').textContent = (close / 1000).toFixed(2) + 's';
+  localStorage.setItem('duplexTurnEndMs', String(turn));
+  localStorage.setItem('duplexCloseDelayMs', String(close));
+  _duplex?.updateConfig({ turnEndMs: turn, closeDelayMs: close });
+}
+$('duplexTurnSlider')?.addEventListener('input', _syncDuplexCal);
+$('duplexCloseSlider')?.addEventListener('input', _syncDuplexCal);
+
+// Estado inicial dos controles de calibração
+(function _initDuplexCalUI() {
+  const turn = parseInt(localStorage.getItem('duplexTurnEndMs') || '700', 10);
+  const close = parseInt(localStorage.getItem('duplexCloseDelayMs') || '350', 10);
+  const ts = $('duplexTurnSlider'), cs = $('duplexCloseSlider');
+  if (ts) ts.value = String(turn);
+  if (cs) cs.value = String(close);
+  _syncDuplexCal();
+})();
 $('whisperBtn')?.addEventListener('click', startWhisper);
 $('clearChatBtn')?.addEventListener('click', clearConversation);
 sidebarToggle.addEventListener('click', toggleSidebar);
@@ -1472,14 +2010,8 @@ voiceCancel.addEventListener('click', () => {
   if (_whisperActive) cancelWhisper();
   else stopRecording();
 });
-// Modo imersivo: ENTER envia o texto reconhecido por voz
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.shiftKey) return;
-  if (window.VoiceMode?.isOpen()) {
-    e.preventDefault();
-    window._voiceModeConfirm?.();
-  }
-});
+// ENTER no Modo Imersivo é tratado pelo listener ÚNICO em voice-mode.js
+// (antes havia um duplicado aqui → _voiceModeConfirm disparava 2x por tecla)
 messageInput.addEventListener('keydown', e => {
   // Som de digitação — só para teclas que produzem/alteram texto (não Enter, não modificadores/atalhos)
   if (window.SFX && e.key !== 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey
@@ -1519,6 +2051,7 @@ window._voiceModeConfirm = function() {
 };
 
 window._voiceModePauseMic = function() {
+  if (_vmSilenceTimer) { clearTimeout(_vmSilenceTimer); _vmSilenceTimer = null; }
   if (window._vmRec) {
     try { window._vmRec.stop(); } catch { /* ok */ }
     window._vmRec = null;
@@ -1567,6 +2100,7 @@ window._voiceModeStartMic = function() {
     navigator.mediaDevices.getUserMedia({ audio: true })
       .then(stream => {
         orbMicStream = stream;
+        window.micGainValue = state.micSens; // sensibilidade (0.5–3.0×) aplicada no GainNode
         window.VoiceMode?.connectMicStream(stream);
       })
       .catch(() => { /* opcional — não impede o reconhecimento de voz */ });
@@ -1585,18 +2119,28 @@ window._voiceModeStartMic = function() {
   window.VoiceMode?.setHint('Fale no microfone e clique em ENTER ou tecle Enter no teclado para enviar.');
   window.VoiceMode?.showConfirm(Boolean(window._voiceModePendingText));
 
+  let vmFinalText = ''; // finais acumulados (parciais vêm separados — evita texto duplicado ao vivo)
   rec.onresult = e => {
-    let full = '';
+    let interim = '';
     for (let i = 0; i < e.results.length; i++) {
-      full += e.results[i][0].transcript + ' ';
+      if (e.results[i].isFinal) vmFinalText += e.results[i][0].transcript + ' ';
+      else interim += e.results[i][0].transcript;
     }
-    const txt = full.trim();
-    if (txt) {
-      window._voiceModePendingText = txt;
-      // Animação com subida de palavras em tempo real no frame de 3 linhas
-      window.VoiceMode?.setTranscript(txt, { live: true });
-      window.VoiceMode?.showConfirm(true);
-      window.VoiceMode?.setHint('Tecle Enter no teclado ou clique no botão ENTER para enviar');
+    const txt = (vmFinalText + ' ' + interim).trim();
+    if (!txt) return;
+    window._voiceModePendingText = txt;
+    // Texto ao vivo: cada palavra nova sobe animada no transcript do orb
+    window.VoiceMode?.setTranscript(txt, { live: true });
+    window.VoiceMode?.showConfirm(true);
+    window.VoiceMode?.setHint('Tecle Enter no teclado ou clique no botão ENTER para enviar');
+
+    // Auto-envio opcional: N ms após a última palavra reconhecida
+    if (state.autoSend) {
+      if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
+      _vmSilenceTimer = setTimeout(() => {
+        _vmSilenceTimer = null;
+        if (window._voiceModePendingText?.trim()) window._voiceModeConfirm?.();
+      }, state.autoSendMs > 0 ? state.autoSendMs : 2000);
     }
   };
 
@@ -1636,14 +2180,209 @@ window._voiceModeStartMic = function() {
   }
 };
 
+let _vmSilenceTimer = null; // timer do auto-envio no Modo Imersivo (antes: variável inexistente → ReferenceError)
+
 window._voiceModeStopMic = function() {
-  if (_vmSilenceTimer) clearTimeout(_vmSilenceTimer);
+  if (_vmSilenceTimer) { clearTimeout(_vmSilenceTimer); _vmSilenceTimer = null; }
   if (window._vmRec) { try { window._vmRec.stop(); } catch { /* ok */ } window._vmRec = null; }
   if (_whisperActive) { try { cancelWhisper(); } catch { /* ok */ } }
   window._voiceModePendingText = '';
   window.VoiceMode?.showConfirm?.(false);
   window.VoiceMode?.setHint?.('');
 };
+
+// ─── Histórico de sessões (estilo ChatGPT/Claude) ─────
+
+// ── Pins e exportação de conversas ────────────────────
+
+/** Conjunto de sessões marcadas como importantes (persistido no servidor + localStorage). */
+let _pinnedSessions = new Set(JSON.parse(localStorage.getItem('pinnedSessions') || '[]'));
+
+function persistPinnedSessions() {
+  const arr = [..._pinnedSessions];
+  localStorage.setItem('pinnedSessions', JSON.stringify(arr));
+  saveSetting('pinnedSessions', JSON.stringify(arr)); // o servidor aceita como string
+}
+
+window.togglePinSession = function(sessionId) {
+  if (_pinnedSessions.has(sessionId)) _pinnedSessions.delete(sessionId);
+  else _pinnedSessions.add(sessionId);
+  persistPinnedSessions();
+  renderHistoryList(document.getElementById('historySearch')?.value || '');
+};
+
+/** Busca as mensagens de uma sessão e devolve {ok, messages:[{role,content,timestamp}]}. */
+async function fetchSessionMessages(sessionId) {
+  const res = await fetch(`/api/sessions/messages?sessionId=${encodeURIComponent(sessionId)}`);
+  return res.json();
+}
+
+/** Exporta a conversa ativa (sessionId vazio) ou uma do histórico, em Markdown ou JSON. */
+window.exportConversation = async function(sessionId = '', format = 'md') {
+  const id = sessionId || state.sessionId;
+  try {
+    const data = await fetchSessionMessages(id);
+    if (!data.ok || !data.messages?.length) { addNotice('Nada para exportar nesta conversa.'); return; }
+
+    let content, mime, ext;
+    if (format === 'json') {
+      content = JSON.stringify({ sessionId: id, exportedAt: new Date().toISOString(), messages: data.messages }, null, 2);
+      mime = 'application/json'; ext = 'json';
+    } else {
+      const lines = [`# Conversa Samuel AI — ${id}`, ``];
+      for (const m of data.messages) {
+        const t = new Date(Number(m.timestamp) || Date.now()).toLocaleString('pt-BR');
+        lines.push(`**${m.role === 'user' ? '👤 Você' : '🤖 Samuel'}** · ${t}`, ``, m.content, ``);
+      }
+      content = lines.join('\n');
+      mime = 'text/markdown'; ext = 'md';
+    }
+    const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `samuel-${id.slice(0, 18)}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    addNotice(`📤 Conversa exportada em <b>${ext.toUpperCase()}</b>.`);
+  } catch (e) {
+    addNotice(`⚠ Exportação falhou: ${Utils.escapeHtml(e.message)}`);
+  }
+};
+
+/** Recarrega na tela as mensagens da sessão atual (chamado no boot). */
+async function loadCurrentSessionHistory() {
+  try {
+    const res = await fetch(`/api/sessions/messages?sessionId=${encodeURIComponent(state.sessionId)}`);
+    const data = await res.json();
+    if (!data.ok || !Array.isArray(data.messages) || data.messages.length === 0) return;
+    for (const m of data.messages) {
+      addMessage(m.role === 'user' ? 'user' : 'ai', m.content);
+    }
+    chatBox.scrollTop = chatBox.scrollHeight;
+    addNotice(`📜 ${data.messages.length} mensagens da sessão anterior restauradas.`);
+  } catch { /* silencioso — sem histórico é um estado válido */ }
+}
+
+/** Lista sessões passadas no painel lateral, com busca e agrupamento por data. */
+async function openHistoryPanel() {
+  const panel = document.getElementById('historyPanel');
+  if (!panel) return;
+  panel.classList.add('open');
+  await renderHistoryList('');
+}
+
+/** Busca (se q) ou lista (se vazio) e renderiza agrupado por data. */
+async function renderHistoryList(q) {
+  const listEl = document.getElementById('historyList');
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="history-empty">Carregando…</div>';
+  try {
+    let groups; // [{ label, items: [{sessionId,title,snippet,msgCount,lastTs}] }]
+    if (q && q.trim().length >= 2) {
+      const res = await fetch(`/api/sessions/search?q=${encodeURIComponent(q.trim())}`);
+      const data = await res.json();
+      if (!data.ok) { listEl.innerHTML = '<div class="history-empty">Erro na busca.</div>'; return; }
+      const items = data.results.map(r => ({ ...r, title: r.snippet }));
+      groups = [{ label: `RESULTADOS (${items.length})`, items }];
+    } else {
+      const res = await fetch('/api/sessions');
+      const data = await res.json();
+      if (!data.ok) { listEl.innerHTML = '<div class="history-empty">Não consegui carregar o histórico.</div>'; return; }
+      const sessions = data.sessions.filter(s => s.sessionId !== state.sessionId && s.msgCount > 0);
+      groups = groupByDate(sessions);
+    }
+    listEl.innerHTML = '';
+    if (groups.length === 0) {
+      listEl.innerHTML = `<div class="history-empty">${q ? 'Nada encontrado.' : 'Nenhuma conversa anterior.'}</div>`;
+      return;
+    }
+    // Sessões fixadas sobem para o topo como grupo próprio
+    const pinned = groups.flatMap(g => g.items.filter(s => _pinnedSessions.has(s.sessionId)));
+    if (pinned.length > 0) {
+      groups = [
+        { label: `📌 FIXADAS (${pinned.length})`, items: pinned },
+        ...groups.map(g => ({ ...g, items: g.items.filter(s => !_pinnedSessions.has(s.sessionId)) }))
+                  .filter(g => g.items.length > 0),
+      ];
+    }
+    for (const g of groups) {
+      const h = document.createElement('div');
+      h.className = 'history-group-label';
+      h.textContent = g.label;
+      listEl.appendChild(h);
+      for (const s of g.items) {
+        const item = document.createElement('div');
+        item.className = 'history-item';
+        const dt = new Date(s.lastTs).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+        const isPinned = _pinnedSessions.has(s.sessionId);
+        item.innerHTML = `
+          <button class="history-open" title="Abrir conversa">
+            <span class="history-preview">${isPinned ? '📌 ' : ''}${escapeHtml(s.title || '(sem título)')}</span>
+            <span class="history-meta">${dt} · ${s.msgCount} msgs</span>
+          </button>
+          <span class="history-actions">
+            <button class="history-act pin-btn ${isPinned ? 'pinned' : ''}" title="${isPinned ? 'Desmarcar' : 'Marcar como importante'}">★</button>
+            <button class="history-act export-btn" title="Exportar em Markdown">⬇</button>
+          </span>
+        `;
+        item.querySelector('.history-open').onclick = () => switchToSession(s.sessionId);
+        item.querySelector('.pin-btn').onclick = (e) => { e.stopPropagation(); window.togglePinSession(s.sessionId); };
+        item.querySelector('.export-btn').onclick = (e) => { e.stopPropagation(); window.exportConversation(s.sessionId, 'md'); };
+        listEl.appendChild(item);
+      }
+    }
+  } catch { listEl.innerHTML = '<div class="history-empty">Erro ao buscar histórico.</div>'; }
+}
+
+/** Agrupa sessões por data: Hoje / Ontem / Últimos 7 dias / Anteriores. */
+function groupByDate(sessions) {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86400000;
+  const last7 = startOfToday - 7 * 86400000;
+  const buckets = [
+    { label: 'HOJE', items: [] },
+    { label: 'ONTEM', items: [] },
+    { label: 'ÚLTIMOS 7 DIAS', items: [] },
+    { label: 'ANTERIORES', items: [] },
+  ];
+  for (const s of sessions) {
+    if (s.lastTs >= startOfToday) buckets[0].items.push(s);
+    else if (s.lastTs >= startOfYesterday) buckets[1].items.push(s);
+    else if (s.lastTs >= last7) buckets[2].items.push(s);
+    else buckets[3].items.push(s);
+  }
+  return buckets.filter(b => b.items.length > 0);
+}
+
+/** Debounce simples para o campo de busca. */
+let _historySearchTimer = null;
+function onHistorySearchInput(value) {
+  clearTimeout(_historySearchTimer);
+  _historySearchTimer = setTimeout(() => renderHistoryList(value), 250);
+}
+
+/** Troca a sessão ativa para uma passada e renderiza as mensagens dela. */
+function switchToSession(sessionId) {
+  if (state.thinking) return;
+  stopCurrentAudio();
+  state.sessionId = sessionId;
+  localStorage.setItem('samuelSessionId', sessionId);
+  chatBox.querySelectorAll('.message, .notice-bar, .thinking-row').forEach(el => el.remove());
+  document.getElementById('historyPanel')?.classList.remove('open');
+  loadCurrentSessionHistory();
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+document.getElementById('historyBtn')?.addEventListener('click', openHistoryPanel);
+document.getElementById('historyCloseBtn')?.addEventListener('click', () => {
+  document.getElementById('historyPanel')?.classList.remove('open');
+});
+document.getElementById('historySearch')?.addEventListener('input', (e) => onHistorySearchInput(e.target.value));
 
 // ─── Autentica, carrega configurações e inicia ────────
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
@@ -1655,6 +2394,7 @@ bootstrapSecurity().then(async authenticated => {
   }
   await loadSettings();
   await loadMicDevices();
+  await loadCurrentSessionHistory(); // restaura a conversa da sessão atual (estilo ChatGPT)
   updateClock();
   updateOllamaChip();
   updateModeChip();
@@ -1663,5 +2403,14 @@ bootstrapSecurity().then(async authenticated => {
   setInterval(updateModeChip, 10000);
   connect();
   checkWhisperAvailable();
+
+  // Sessão de voz DUPLEX: se estava ativa antes, religa automaticamente
+  if (state.duplexMode) startDuplex();
+
+  // Service Worker: cache de assets (funciona em https e localhost)
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/service-worker.js')
+      .catch(err => console.warn('[SW] registro falhou:', err.message));
+  }
 });
 

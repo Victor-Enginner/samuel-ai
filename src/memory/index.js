@@ -4,6 +4,7 @@
  * Banco SQLite via sql.js (WebAssembly — sem compilação nativa)
  */
 
+import { isAssistantNameAsUser } from '../system/nameGuard.js';
 import { embed, topK, topKWithDecay } from './embeddings.js';
 import { createRequire } from 'module';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
@@ -295,6 +296,7 @@ function run(sql, params = []) {
 export const facts = {
   set(key, value) {
     const k = key.toLowerCase().trim();
+    if (isAssistantNameAsUser(k, value)) return; // "ei Samuel" não é o nome do usuário (ver system/nameGuard.js)
     const existing = query('SELECT id FROM facts WHERE key = ?', [k]);
     if (existing.length > 0) {
       run('UPDATE facts SET value = ?, updated_at = strftime(\'%s\',\'now\') WHERE key = ?', [String(value), k]);

@@ -76,6 +76,10 @@ if __name__ == "__main__":
             cmd_delete(sys.argv[2], sys.argv[3])
         elif cmd == "count" and len(sys.argv) >= 3:
             cmd_count(sys.argv[2])
+        elif cmd == "warmup":
+            # Baixa/carrega o modelo de embeddings (~79 MB) SEM o timeout de 15 s do Node. Rode UMA vez, à mão.
+            ef(["aquecimento do modelo de embeddings"])
+            print(json.dumps({"ok": True, "warmup": "modelo de embeddings pronto"}))
         else:
             print(json.dumps({"error": f"Comando desconhecido ou args insuficientes: {cmd}"}))
             sys.exit(1)

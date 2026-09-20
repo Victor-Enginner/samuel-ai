@@ -6,11 +6,14 @@
 
 import { facts, settings } from '../memory/index.js';
 import { stripForExactMatch } from './arbiter.js';
+import { estiloAtivo, knightReflex } from '../personas/cavaleiro.js';
+import { isAssistantNameAsUser } from '../system/nameGuard.js';
 
 const name = process.env.ASSISTANT_NAME || 'Samuel';
 
 function userName() {
-  return facts.get('nome') || facts.get('nome_usuario') || null;
+  const n = facts.get('nome') || facts.get('nome_usuario') || null;
+  return isAssistantNameAsUser('nome', n, name) ? null : n; // dado antigo contaminado ("Samuel online, Samuel")
 }
 
 // Todos os testes exigem match COMPLETO da mensagem normalizada (sem pontuação
@@ -127,7 +130,8 @@ export async function reflex(ctx) {
   const exact = stripForExactMatch(msg);
   for (const r of REFLEXES) {
     if (r.test.test(exact)) {
-      const response = r.respond();
+      let response = r.respond();
+      if (estiloAtivo()) response = knightReflex(exact, response, { name, user: userName() });
       return {
         stop: true,
         response,

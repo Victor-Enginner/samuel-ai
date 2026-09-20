@@ -8,11 +8,28 @@ import { promisify }    from 'util';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { exec }          from 'child_process';
+import { existsSync }    from 'fs';
+import { homedir }       from 'os';
 
 const execAsync     = promisify(exec);
 const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PY_SCRIPT = join(__dirname, 'vector_store.py');
+
+// O ChromaDB baixa o modelo de embeddings (all-MiniLM-L6-v2, ~79 MB) na 1ª chamada. Com o timeout de 15 s e
+// conexão lenta o download NUNCA termina e cada turno queimava 15 s de Python à toa (memória nunca funcionou).
+// Sem o modelo extraído, as operações retornam vazio NA HORA. SEMANTIC_FORCE=1 ignora a checagem.
+const MODEL_DIR = join(homedir(), '.cache', 'chroma', 'onnx_models', 'all-MiniLM-L6-v2', 'onnx');
+let _warnedNotReady = false;
+export function semanticModelReady() {
+  return process.env.SEMANTIC_FORCE === '1' || existsSync(MODEL_DIR);
+}
+function _notReady(op) {
+  if (!_warnedNotReady) {
+    _warnedNotReady = true;
+    console.warn(`[SemanticMemory] DESLIGADA: modelo de embeddings ainda não baixado (${op} ignorado). Baixe UMA vez com: py src/memory/vector_store.py warmup`);
+  }
+}
 
 let _python = null;
 async function findPython() {
@@ -39,6 +56,7 @@ async function runStore(args) {
  * @param {object} metadata    - Metadados opcionais (ex: { session_id, timestamp })
  */
 export async function semanticAdd(collection, id, text, metadata = {}) {
+  if (!semanticModelReady()) { _notReady('add'); return null; }
   try {
     return await runStore(['add', collection, id, text, JSON.stringify(metadata)]);
   } catch (err) {
@@ -55,6 +73,7 @@ export async function semanticAdd(collection, id, text, metadata = {}) {
  * @returns {Array<{text, meta, score}>}
  */
 export async function semanticSearch(collection, query, n = 5) {
+  if (!semanticModelReady()) { _notReady('search'); return []; }
   try {
     const result = await runStore(['search', collection, query, String(n)]);
     return result.hits || [];
@@ -80,6 +99,7 @@ export async function semanticDelete(collection, id) {
  * Conta documentos em uma coleção.
  */
 export async function semanticCount(collection) {
+  if (!semanticModelReady()) return 0;
   try {
     const result = await runStore(['count', collection]);
     return result.count || 0;

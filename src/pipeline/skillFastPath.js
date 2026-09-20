@@ -13,6 +13,7 @@
 
 import { executeTool } from '../tools/executor.js';
 import { trackEvent } from '../learning/index.js';
+import { SEARCH_VERB, isPlausibleSearch } from './searchGuard.js';
 import { buildDiagnosticSummary } from '../tools/native/diagnostico_modelos.js';
 import { compileSkill, approvePendingSkill, rejectPendingSkill, listPendingSkills } from '../learning/skillCompiler.js';
 import { clearSessionMode, getSessionMode, listModes, setSessionMode } from '../system/operationModes.js';
@@ -37,7 +38,7 @@ const _NOT_DOMAIN = /\.(py|js|txt|md|exe|json|png|jpg|mp4|pdf|bak)$/i; // extens
 
 const OPEN_VERB   = /\b(abre|abrir|abra|inicia|iniciar|executa|executar|roda|rodar|liga|ligar|chama|chamar|poe|bota|botar|coloca|manda|joga)\b/;
 const CLOSE_VERB  = /\b(fecha|fechar|feche|encerra|encerrar|mata|matar)\b/;
-const SEARCH_VERB = /\b(pesquis\w*|busc\w*|procur\w*)\b/;
+// SEARCH_VERB/isPlausibleSearch vêm de ./searchGuard.js (só comandos; recusa conversa e busca sem assunto)
 // "em janelas separadas / diferentes / desagrupadas / cada um em uma janela"
 const SEPARATE_WINDOWS = /\b(janelas?\s+(separad\w*|diferent\w*|desagrupad\w*|individua\w*|propri\w*)|desagrupad\w*|cada\s+(um|uma|site|aba|coisa)\s+(em|numa|em uma|na sua|em sua)\s+(janela|aba))\b/;
 
@@ -112,7 +113,7 @@ function extractSearch(msg) {
     .replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '')
     .trim();
 
-  if (query.length < 2) return null;
+  if (!isPlausibleSearch({ msg, verb: m[0], query })) return null; // na dúvida, deixa o LLM entender/perguntar
   return {
     querySpanStart: m.index,
     action: {
@@ -520,6 +521,38 @@ function _matchWorkspaceBridgeCommand(normMsg) {
   return null;
 }
 
+function _matchPublicApisV2Command(normMsg) {
+  if (/\b(proximo\s+feriado|próximo\s+feriado|quando\s+e\s+o\s+proximo\s+feriado|feriados(\s+deste\s+ano|\s+do\s+ano|\s+nacionais)?|calendario\s+de\s+feriados|que\s+dias?\s+sao\s+feriado)\b/.test(normMsg)) {
+    const mAno = normMsg.match(/\b(20\d{2})\b/);
+    return { action: 'feriados_nacionais', ano: mAno ? Number(mAno[1]) : undefined };
+  }
+  const mCep = normMsg.match(/\bcep\b[^0-9]*(\d{5}[\s-]?\d{3})/);
+  if (/\b(cep|endereco\s+do\s+cep|codigo\s+postal)\b/.test(normMsg) && mCep) {
+    return { action: 'consulta_cep', cep: mCep[1] };
+  }
+  if (/\b(o\s+que\s+significa|significado\s+(da|de)|define?\s+a\s+palavra|o\s+que\s+quer\s+dizer)\b/.test(normMsg)) {
+    let pal = normMsg.replace(/.*\b(palavra|significa|significado|dizer|define?)\b\s*(a\s+palavra\s+|da\s+palavra\s+|de\s+|da\s+|do\s+)?/i, '').replace(/[^a-zà-ÿçñ\s-]/gi, '').trim().split(/\s+/)[0];
+    if (pal && pal.length >= 2) return { action: 'dicionario_significado', palavra: pal };
+  }
+  if (/\b(resumo\s+(da\s+)?wikipedia|wikipedia\s+(de|sobre)|verbete\s+(de|sobre))\b/.test(normMsg)) {
+    let t = normMsg.replace(/.*\b(resumo(\s+da)?\s+wikipedia(\s+de|\s+sobre)?|wikipedia(\s+de|\s+sobre)|verbete(\s+de|\s+sobre))\b/i, '').trim();
+    if (t.length >= 2) return { action: 'wikipedia_resumo', termo: t.slice(0, 80) };
+  }
+  if (/\btabela\s+fipe\b|\bvalor\s+do\s+(carro|veiculo|moto|caminhao)\b|\bpreco\s+fipe\b|\bfipe\s+de\b/.test(normMsg)) {
+    const mCod = normMsg.match(/\b(\d{6,7}-\d)\b/);
+    if (mCod) return { action: 'tabela_fipe', codigoFipe: mCod[1] };
+    const mMarca = normMsg.match(/\b(?:marca|carro|veiculo|moto|caminhao)\s+([a-z][a-z\s]{2,20})/);
+    if (mMarca) return { action: 'tabela_fipe', marca: mMarca[1].trim() };
+    return { action: 'tabela_fipe', marca: 'honda' };
+  }
+  return null;
+}
+
+export function matchPublicApisV2(normMsgRaw) {
+  const n = String(normMsgRaw || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return _matchPublicApisV2Command(n);
+}
+
 function _matchPublicApisCommand(normMsg) {
   if (/\b(dolar|dólar|euro|bitcoin|btc|cotacao|cotação|cambio|câmbio|quanto\s+ta\s+o\s+dolar)\b/.test(normMsg)) {
     return { action: 'cotacao' };
@@ -535,6 +568,15 @@ function _matchPublicApisCommand(normMsg) {
   }
   if (/\b(noticias\s+tech|notícias\s+tech|noticias\s+de\s+tecnologia|notícias\s+de\s+tecnologia)\b/.test(normMsg)) {
     return { action: 'noticias_tech' };
+  }
+  return null;
+}
+
+function _matchHexStrikeCommand(normMsg) {
+  // Só status é fast-path (0 tokens, sem risco); scans exigem alvo explícito → LLM + approval gate
+  if (/\b(status|saude|saúde|health|ok\?)\b[^]{0,20}\b(hexstrike|hex\s+strike)\b/.test(normMsg) ||
+      /\b(hexstrike|hex\s+strike)\b[^]{0,20}\b(status|saude|saúde|health|online|rodando)\b/.test(normMsg)) {
+    return { action: 'health' };
   }
   return null;
 }
@@ -611,6 +653,16 @@ export async function skillFastPath(ctx) {
   }
 
   // 0.10. Public APIs Zero Custo (Pilar 6)
+  const apiV2Cmd = _matchPublicApisV2Command(normMsg);
+  if (apiV2Cmd) {
+    console.log(`  [skillFastPath] ⚡ Public APIs v2: action=${apiV2Cmd.action}`);
+    return await _runActions([{
+      tool: 'public_apis_v2',
+      args: apiV2Cmd,
+      label: `Consulta API v2 (${apiV2Cmd.action})`
+    }], ctx);
+  }
+
   const apiCmd = _matchPublicApisCommand(normMsg);
   if (apiCmd) {
     console.log(`  [skillFastPath] ⚡ Public APIs: action=${apiCmd.action}`);
@@ -618,6 +670,17 @@ export async function skillFastPath(ctx) {
       tool: 'public_apis',
       args: { action: apiCmd.action, cidade: apiCmd.cidade },
       label: `Consulta API (${apiCmd.action})`
+    }], ctx);
+  }
+
+  // 0.10.5. HexStrike AI (bridge de segurança local)
+  const hexCmd = _matchHexStrikeCommand(normMsg);
+  if (hexCmd) {
+    console.log(`  [skillFastPath] ⚡ HexStrike: action=${hexCmd.action}`);
+    return await _runActions([{
+      tool: 'hexstrike',
+      args: { action: hexCmd.action },
+      label: `HexStrike (${hexCmd.action})`
     }], ctx);
   }
 

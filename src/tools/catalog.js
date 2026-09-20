@@ -14,10 +14,25 @@ const TOOL_RISK = {
   gerar_imagem: 'sensitive',
   gerar_video: 'sensitive',
   codar: 'sensitive',
+  abrir_programa: 'safe',       // só abre programas do índice de instalados e confirma o processo
+  video_renderizar: 'sensitive', // grava arquivos e usa CPU
+  modelos_ia: 'safe',            // leitura de base verificada
+  youtube_agent_install: 'sensitive', // npm install + escreve .env do Lumen (achado do loop de evolução)
+  flowise_execute: 'sensitive',       // executa fluxos externos (achado do loop de evolução)
+  hexstrike: 'sensitive',
   dev_projeto_analisar: 'safe',
   python_skill: 'sensitive',
   skill_create: 'sensitive',
   skill_remove: 'dangerous',
+  // Novas tools de agentes externos
+  agentes_externos: 'sensitive',
+  agente_executar: 'sensitive',
+  agente_importar: 'sensitive',
+  agente_remover: 'dangerous',
+  sandbox_gerenciar: 'sensitive',
+  framework_executar: 'sensitive',
+  debate_criar: 'sensitive',
+  workflow_executar: 'sensitive',
 };
 
 const PYTHON_SKILL_RISK = {
@@ -28,6 +43,14 @@ const PYTHON_SKILL_RISK = {
   system_audit: 'safe',
   port_scanner: 'sensitive',
   suspicious_processes: 'safe',
+  // Só LEEM o estado do PC (Get-CimInstance/Get-PSDrive/Get-Process/Get-Dns…/Get-NetFirewall…/netstat -ano): sem pedir confirmação.
+  ram_usage: 'safe',
+  cpu_usage: 'safe',
+  disk_usage: 'safe',
+  list_processes: 'safe',
+  check_dns: 'safe',
+  firewall_status: 'safe',
+  network_connections: 'safe',
 };
 
 function getSchema(tool) {
@@ -91,6 +114,9 @@ export function getToolRisk(toolName, args = {}) {
   }
 
   if (toolName === 'memory_op' && args.action === 'delete') return 'dangerous';
+  // hexstrike: leitura (health) é segura; comando genérico e scans ativos são sensíveis
+  if (toolName === 'hexstrike' && args.action === 'health') return 'safe';
+  if (toolName === 'hexstrike') return 'dangerous';
   if (toolName === 'projeto_contexto' && args.acao === 'deletar') return 'dangerous';
   if (toolName === 'modo_trabalho' && args.action === 'remover') return 'sensitive';
   if (toolName === 'navegador_assistido') {
@@ -103,6 +129,21 @@ export function getToolRisk(toolName, args = {}) {
     if (args.modo === 'planejar') return 'safe';
     if (args.modo === 'completo') return 'dangerous';
     return 'sensitive';
+  }
+
+  if (toolName === 'apps_externas') {
+    if (args.action === 'instalar') return 'dangerous'; // baixa e instala código de terceiros
+    if (['iniciar', 'parar'].includes(args.action)) return 'sensitive';
+    return 'safe';
+  }
+  if (toolName === 'video_ia') return args.action === 'gerar' ? 'dangerous' : 'safe'; // gasta dinheiro (créditos fal.ai/OpenRouter)
+  if (toolName === 'moneyprinter') return ['gerar', 'cancelar'].includes(args.action) ? 'sensitive' : 'safe';
+  if (toolName === 'minimax_cli') return args.action === 'executar' && args.comando !== 'quota' ? 'sensitive' : 'safe'; // gasta o plano pago
+
+  if (toolName === 'organizar_arquivos') {
+    if (args.action === 'aplicar') return 'dangerous'; // move arquivos do usuário
+    if (args.action === 'desfazer') return 'sensitive';
+    return 'safe';                                   // planejar = só lista, não move nada
   }
 
   return TOOL_RISK[toolName] || DEFAULT_RISK;

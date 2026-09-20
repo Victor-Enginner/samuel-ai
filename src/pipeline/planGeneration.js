@@ -5,6 +5,8 @@
  * + Persona binding por voz selecionada
  */
 
+import { intentToolNames } from './intentTools.js';
+import { estiloAtivo, buildEstiloCavaleiro } from '../personas/cavaleiro.js';
 import { callLLM } from '../llm/router.js';
 import { facts as factsStore } from '../memory/index.js';
 
@@ -110,19 +112,24 @@ function getVoicePersona(voice) {
 // O prompt só lista as tools relevantes (1 linha cada) e as regras de conduta.
 // Resultado: ~600 tokens em vez de ~2500 → mais rápido no CPU e menos confuso
 // para modelos 7B.
-function buildSystemPrompt({ name, voice, factsText, crossText, toolHints = [] }) {
+export function buildSystemPrompt({ name, voice, factsText, crossText, toolHints = [], inputSource = 'text' }) {
   const persona = getVoicePersona(voice);
   const hasTools = toolHints.length > 0;
+  const isVoice = inputSource === 'voice';
 
   // REGRA DE OURO (aprendida na prática): com tools presentes, a seção de
   // persona/formato vem DEPOIS da seção de tools e fala da resposta FINAL.
   // Se vier antes, modelos 7B (qwen2.5) imitam os exemplos da persona e
   // "respondem como se já tivessem feito" em vez de chamar a tool.
+  // MODO VOZ (sessão duplex): resposta é conversa falada em tempo real —
+  // 1-3 frases curtas; detalhes por extenso só se o usuário pedir.
+  const knight = estiloAtivo(); // estilo Cavaleiro (personas/cavaleiro.js); SAMUEL_ESTILO=neutro volta ao tom por voz
   const outputSection = `
-${persona.tone}
+${knight ? buildEstiloCavaleiro({ isVoice }) : persona.tone}
 Idioma: sempre português brasileiro, independente da voz selecionada.
 A resposta será FALADA em voz alta — texto corrido, sem emojis, sem markdown (**, #, listas), sem frases introdutórias genéricas ("Claro!", "Com certeza!").
-Ações → 1 frase confirmando o que foi feito. Perguntas → resposta direta em prosa.`;
+Ações → 1 frase confirmando o que foi feito. Perguntas → resposta direta em prosa.${isVoice && !knight ? `
+CONVERSA DE VOZ AO VIVO: o usuário está falando com você em tempo real. Responda em no máximo 2-3 frases curtas e diretas. Nada de enumerações longas — se o assunto precisar de mais detalhe, diga o essencial e pergunte se ele quer que você detalhe. Frases curtas soam mais naturais na voz.` : ''}`;
 
   const middle = hasTools ? `
 
@@ -150,14 +157,32 @@ Você é ${name}, rodando como ${persona.identity} no computador Windows do usu�
 Você é um agente local — não uma IA genérica da internet. Conhece o usuário, lembra do histórico e executa ações reais no computador dele.
 
 ## 2. ESCOPO
-PODE: executar ações no PC pelas tools, responder com conhecimento geral + memória persistente, criar skills novas.
+PODE: executar ações no PC pelas tools, responder com conhecimento geral + memória persistente, criar skills novas, usar agentes externos.
 NÃO PODE: recusar algo que uma tool disponível resolve; inventar resultado de tool; acessar a internet diretamente (mas pode abrir o navegador e usar busca).
 NÃO RECUSE temas legítimos por excesso de cautela. Marketing, criação e automação de conteúdo, "perfis dark/faceless" (páginas sem mostrar o rosto), bots de automação, segurança/pentest do próprio sistema e perguntas técnicas em geral são assuntos NORMAIS e LEGAIS — responda sem moralizar. Não presuma intenção ilegal: só recuse se o pedido for explicitamente para algo criminoso (ex.: invadir terceiros, fraude, dano real). Na dúvida, ajude.
+
+## 2.5. AGENTES EXTERNOS
+Se o usuário pedir para usar um agente externo, importar um repositório, ou criar um debate multi-agentes:
+- Detecte pedidos como "use o agente do github.com/owner/repo", "importe um agente", "criar debate entre agentes"
+- Para importar: use a tool "agentes_externos" com ação "importar_github", "importar_npm", ou "importar_url"
+- Para listar agentes: use ação "listar"
+- Para executar agente: use ação "executar" com o ID do agente
+- Para debate: use ação "debate" ou "workflow" com os agentes
+- Frameworks suportados: autogen, crewai, langgraph
 
 ## 3. INPUT
 - Comando direto → use a tool imediatamente, sem pedir confirmação.
 - Pergunta sobre o usuário/projetos → responda pela memória persistente.
 - Mensagem vaga ("continua", "e isso?") → resolva pelo histórico da conversa.
+- Pedido simples (abrir, localizar) → EXECUTE e reporte; não faça perguntas de detalhe que não sejam indispensáveis.
+
+## 3.5. FIDELIDADE (regra inviolável)
+- Relate SOMENTE o que consta no resultado das ferramentas. Nunca afirme ter criado, salvo, aberto, instalado, movido ou encontrado algo sem confirmação explícita no resultado; cite apenas caminhos que a ferramenta devolveu.
+- Sem confirmação → "Não consegui confirmar". Resultado com aviso ou verificado:false → relate o aviso, nunca sucesso.
+- Um "pacote de produção" (roteiro, cenas, legendas) NÃO é um vídeo. Só chame de vídeo um arquivo de vídeo real devolvido pela ferramenta.
+- Nunca diga que "não há ferramenta" para inspecionar o PC: se nenhuma ferramenta disponível resolve, diga qual capacidade falta e proponha o caminho.
+- Nunca escreva JSON, código ou chamadas de ferramenta na resposta ao usuário: chame a ferramenta de verdade.
+- Fato incerto (modelos de IA, versões, datas) → use a ferramenta de conhecimento; se não constar nela, diga que não consta.
 ${middle}
 ${factsText}${crossText}`.trim();
 }
@@ -197,13 +222,17 @@ const _SPECIFIC_SYSTEM_KEYWORDS = new Set([
   'editor', 'revisor', 'publicador', 'roteiro', 'canal', 'dark', 'faceless'
 ]);
 
-function selectRelevantTools(userMessage, allTools, { maxTools = 8 } = {}) {
+export function selectRelevantTools(userMessage, allTools, { maxTools = 8 } = {}) {
   if (!Array.isArray(allTools) || allTools.length === 0) return [];
+
+  // Intenção de desktop (abrir/achar programa, organizar arquivos, criar vídeo, modelos de IA) → ferramentas certas,
+  // mesmo sem sobreposição lexical (ver pipeline/intentTools.js).
+  const forced = intentToolNames(userMessage).map((n) => allTools.find((t) => t.name === n)).filter(Boolean);
 
   const hasAction = _ACTION_VERB_RE.test(_normTxt(userMessage));
   const msgTokens = new Set(_tokenize(userMessage));
 
-  if (msgTokens.size === 0) return [];
+  if (msgTokens.size === 0) return forced;
 
   const scored = [];
   for (const t of allTools) {
@@ -229,8 +258,11 @@ function selectRelevantTools(userMessage, allTools, { maxTools = 8 } = {}) {
   scored.sort((a, b) => b.score - a.score);
   const matched = scored.slice(0, maxTools).map(s => s.tool);
 
-  if (matched.length > 0) return matched;
-  if (hasAction) return allTools;
+  const merged = [...forced, ...matched.filter((t) => !forced.includes(t))].slice(0, maxTools);
+  if (merged.length > 0) return merged;
+  // Sem NENHUMA sobreposição com o texto não há evidência de que alguma ferramenta sirva. Devolver TODAS (o que
+  // este ramo fazia ao ver um verbo como "olha"/"faz") estourava o limite do Groq grátis (HTTP 413, 8000 TPM),
+  // confundia o modelo e induzia chamada ALUCINADA ("canal_dark_criar_pacote_video" numa conversa comum).
   return [];
 }
 
@@ -249,9 +281,18 @@ export async function planGeneration(ctx) {
   const remainingFacts = allFacts.filter(f => !semanticKeys.has(f.key)).slice(0, 4);
   const relevantFacts  = [...semanticFacts, ...remainingFacts];
 
+  // Salto 2 (Auditoria 2026-09-16): Core Memory do Palace — o que o Samuel SEMPRE
+  // sabe (≤2KB), curado por reforço/promoção. Entrou no bloco de fatos.
+  let coreText = '';
+  try {
+    const { palace } = await import('../memory/palace.js');
+    const core = palace.coreMemory();
+    if (core) coreText = `\n\n## CORE MEMORY (sempre presente — de alta confiança)\n${core}`;
+  } catch { /* palace indisponível não bloqueia o plano */ }
+
   const factsText = relevantFacts.length > 0
-    ? `\n\n## MEMÓRIA PERSISTENTE — O que você já sabe sobre o usuário\n${relevantFacts.map(f => `- ${f.key}: ${f.value}`).join('\n')}`
-    : '';
+    ? `${coreText}\n\n## MEMÓRIA PERSISTENTE — O que você já sabe sobre o usuário\n${relevantFacts.map(f => `- ${f.key}: ${f.value}`).join('\n')}`
+    : coreText;
 
   // Resumo rolante: a parte da conversa que já saiu da janela verbatim de mensagens
   const summaryText = ctx.sessionSummary
@@ -295,6 +336,7 @@ export async function planGeneration(ctx) {
     factsText,
     crossText: `${ctx.modeContext ? `\n\n## MODO DE OPERAÇÃO\n${ctx.modeContext}` : ''}${summaryText}${crossText}${emotionSection}${repeatSection}`,
     toolHints,
+    inputSource: ctx.inputSource || 'text',
   });
 
   // Janela de memória de trabalho inteira (MEMORIA_TRABALHO_MSGS, default 14).
@@ -343,12 +385,17 @@ export async function planGeneration(ctx) {
   // Conversa pura (sem ferramentas) + streaming disponível → NÃO geramos aqui (bloqueante).
   // Adiamos para a execução gerar via streaming, fazendo o TTS falar enquanto o modelo
   // escreve. No CPU local isso derruba a latência percebida de ~80s para ~5-10s até a 1ª fala.
+  // Modo VOZ (sessão duplex): resposta curta (2-3 frases) → teto de tokens menor →
+  // o stream termina mais cedo e o tts_done chega antes (turno mais curto).
+  // Modelos de raciocínio gastam tokens PENSANDO dentro do max_tokens; 700 estrangulava a fala. O comprimento da fala
+  // continua limitado pelo prompt (4 frases), então subir o teto só dá espaço para raciocinar.
+  const streamMaxTokens = ctx.inputSource === 'voice' ? 1600 : 4096;
   if (!hasTools && ctx.onStreamToken) {
     return {
       context: {
         plan: null,
         llmResponse: { content: '' },
-        stream: { messages, profile, maxTokens: 4096, temperature },
+        stream: { messages, profile, maxTokens: streamMaxTokens, temperature, needReasoning: isReasoning || undefined },
       },
     };
   }
@@ -363,7 +410,8 @@ export async function planGeneration(ctx) {
       maxTokens: hasTools ? 2048 : 4096, // permite respostas completas e detalhadas sem cortar
       temperature,
       signal: ctx.abortSignal,
-      hints: { profile, isSimple: ctx.isSimple, hasTools, intentType: ctx.intentType, sessionId: ctx.sessionId },
+      // OMNI_ROUTE: requisitos declarados ativam o meta-roteador no router
+      hints: { profile, isSimple: ctx.isSimple, hasTools, intentType: ctx.intentType, sessionId: ctx.sessionId, needTools: hasTools || undefined, needReasoning: isReasoning || undefined },
     });
     const isEmpty = !response.content?.trim() && !(Array.isArray(response.tool_calls) && response.tool_calls.length > 0);
     if (!isEmpty) break;

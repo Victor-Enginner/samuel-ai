@@ -1,0 +1,99 @@
+{
+  "versao": 1,
+  "apps": [
+    {
+      "id": "moneyprinter",
+      "nome": "MoneyPrinter (YouTube Shorts automáticos)",
+      "descricao": "Gera Shorts 9:16 a partir de um tema: roteiro (LLM), voz, stock footage (Pexels), legendas e montagem. É o projeto do próprio usuário (fork MoneyPrinter-custom).",
+      "tipo": "servico",
+      "caminho_env": "MONEYPRINTER_PATH",
+      "caminho": "C:\\Users\\Victor Ads\\Desktop\\MONEY PRINTER",
+      "marcador": "Backend/main.py",
+      "processos": [
+        { "nome": "api", "cmd": [".venv\\Scripts\\python.exe", "Backend/main.py"], "saude": "http://127.0.0.1:8080/api/models" },
+        { "nome": "worker", "cmd": [".venv\\Scripts\\python.exe", "Backend/worker.py"] }
+      ],
+      "timeout_s": 45,
+      "url": "http://localhost:3000",
+      "requer": ["chave de LLM gratuita (Groq/Gemini/OpenRouter) ou Ollama local — configurada no .env do próprio MoneyPrinter", "PEXELS_API_KEY no .env do MoneyPrinter", "ImageMagick (legendas)"],
+      "custo": "gratuito com LLM free-tier/local",
+      "controle": "tool `moneyprinter` (gerar, job, cancelar, ultimo_video)"
+    },
+    {
+      "id": "open-generative-ai",
+      "nome": "Open Generative AI (estúdio de imagem/vídeo, 14 estúdios)",
+      "descricao": "Interface web (Next.js) que chama a API hospedada da MuAPI para 400+ modelos (Flux, Kling, Veo, Sora, Wan…) e também tem modo de modelos locais. Superconjunto do Open-Higgsfield-AI.",
+      "tipo": "web",
+      "caminho": "external/open-generative-ai",
+      "marcador": "package.json",
+      "instalar": [
+        { "cmd": ["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], "rotulo": "baixar submódulos (3 repositórios de terceiros)" },
+        { "cmd": ["npm", "install", "--ignore-scripts"], "rotulo": "instalar dependências (sem scripts de ciclo de vida)" },
+        { "cmd": ["npm", "run", "build:packages"], "rotulo": "compilar pacotes internos" }
+      ],
+      "prontidao": "node_modules",
+      "processos": [
+        { "nome": "web", "cmd": ["npm", "run", "dev", "--", "-p", "3100"], "saude": "http://127.0.0.1:3100/" }
+      ],
+      "timeout_s": 90,
+      "url": "http://localhost:3100",
+      "requer": ["chave de acesso da MuAPI (muapi.ai) — colada por VOCÊ na interface; a geração hospedada consome créditos da MuAPI", "Node 18+"],
+      "custo": "app gratuito; modelos hospedados são pagos por crédito (MuAPI). Modo local (só no app desktop Electron, não no npm run dev): imagem via sd.cpp; vídeo local exige servidor Wan2GP com GPU CUDA/ROCm — inviável na RX 580.",
+      "controle": "tool `apps_externas` (instalar, iniciar, parar, abrir)"
+    },
+    {
+      "id": "open-higgsfield-ai",
+      "nome": "Open Higgsfield AI (4 estúdios)",
+      "descricao": "Versão anterior e menor do mesmo projeto (Image, Video, Lip Sync, Cinema) sobre a MuAPI. Mantido como referência; o Open Generative AI é o superconjunto mais recente.",
+      "tipo": "web",
+      "caminho": "external/open-higgsfield-ai",
+      "marcador": "package.json",
+      "instalar": [
+        { "cmd": ["npm", "install", "--ignore-scripts"], "rotulo": "instalar dependências (sem scripts de ciclo de vida)" },
+        { "cmd": ["npm", "run", "build:studio"], "rotulo": "compilar o pacote studio" }
+      ],
+      "prontidao": "node_modules",
+      "processos": [
+        { "nome": "web", "cmd": ["npm", "run", "dev", "--", "-p", "3200"], "saude": "http://127.0.0.1:3200/" }
+      ],
+      "timeout_s": 90,
+      "url": "http://localhost:3200",
+      "requer": ["chave de acesso da MuAPI — colada por VOCÊ na interface", "Node 18+"],
+      "custo": "app gratuito; geração hospedada é paga por crédito (MuAPI)",
+      "controle": "tool `apps_externas` (instalar, iniciar, parar, abrir)"
+    },
+    {
+      "id": "open-notebook",
+      "nome": "Open Notebook (alternativa local ao NotebookLM)",
+      "descricao": "Pesquisa/notas com fontes, chat e podcasts sobre seus documentos. API FastAPI + SurrealDB + frontend Next.js, distribuído via Docker Compose.",
+      "tipo": "docker",
+      "caminho": "external/open-notebook",
+      "marcador": "docker-compose.yml",
+      "exige": ["docker"],
+      "instalar": [],
+      "processos": [
+        { "nome": "compose", "cmd": ["docker", "compose", "up", "-d"], "saude": "http://127.0.0.1:8502/", "termina": true }
+      ],
+      "timeout_s": 180,
+      "url": "http://localhost:8502",
+      "requer": ["Docker Desktop (virtualização habilitada na BIOS)", "chave de um provedor de LLM/embeddings configurada na interface do próprio app"],
+      "custo": "gratuito (local); LLM/embeddings dependem do provedor escolhido",
+      "controle": "tool `apps_externas` (iniciar/parar só funcionam com Docker instalado)"
+    },
+    {
+      "id": "minimax-cli",
+      "nome": "MiniMax CLI (mmx)",
+      "descricao": "CLI oficial da MiniMax para agentes: texto, imagem, vídeo, voz (TTS/STT), visão e busca web.",
+      "tipo": "cli",
+      "caminho": "external/minimax-cli",
+      "marcador": "package.json",
+      "binario": "mmx",
+      "instalar": [
+        { "cmd": ["npm", "install", "-g", "mmx-cli"], "rotulo": "instalar o CLI globalmente (pacote npm mmx-cli)" }
+      ],
+      "requer": ["assinatura MiniMax Token Plan (paga)", "login feito por VOCÊ: mmx auth login (a chave nunca passa pelo Samuel)"],
+      "custo": "PAGO (exige Token Plan da MiniMax)",
+      "controle": "tool `minimax_cli`"
+    }
+  ]
+}
