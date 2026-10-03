@@ -121,7 +121,7 @@ export default {
       return {
         success: false,
         error: true,
-        message: error?.message || 'Não foi possível processar o vídeo.',
+        message: (error?.message || 'Não foi possível processar o vídeo.') + ' Alternativas que funcionam sem essa Agnes: video_renderizar (vídeo explicativo com slides + voz, grátis, offline), moneyprinter (Shorts com stock footage) e video_ia (nuvem paga, com trava de custo).',
       };
     }
   },

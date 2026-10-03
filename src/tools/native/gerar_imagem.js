@@ -1,6 +1,8 @@
 import { generateAgnesImage, isAgnesConfigured } from '../../media/providers/agnes.js';
 import { generateFreeLLMApiImage, isFreeLLMApiMediaConfigured } from '../../media/providers/freellmapi.js';
 import { generateCloudflareImage, isCloudflareMediaConfigured } from '../../media/providers/cloudflare.js';
+import { readFileSync, statSync } from 'node:fs';
+import { gerarImagemLocal, motivoLocalIndisponivel } from './imagem_local.js';
 
 /** Emite progresso em tempo real para a interface (WS media_progress) quando disponível. */
 function reportProgress(context, event) {
@@ -29,6 +31,7 @@ export default {
   name: 'gerar_imagem',
   description: 'Gera ou transforma uma imagem. Use quando o usuário disser “crie uma imagem”, “gere uma foto”, “faça uma arte” ou pedir para editar uma imagem de referência. Usa Agnes quando ativada e mantém geração alternativa quando ela ainda não estiver configurada.',
   maxRetries: 1,
+  timeoutMs: () => 25 * 60_000, // a geração LOCAL em GPU antiga pode levar minutos
   parameters: {
     type: 'object',
     properties: {
@@ -62,6 +65,28 @@ export default {
       // → Agnes SÓ se o usuário pedir explicitamente (provedor='agnes').
       // Sem Pollinations, sem Groq/Gemini, sem custo, sem queimar rate limit de LLM.
 
+      const diagnostico = []; // por que cada camada não serviu (para a mensagem final ser honesta)
+
+      // Camada 0: LOCAL — Z-Image-Turbo (Apache-2.0) + stable-diffusion.cpp/Vulkan no PC do usuário: grátis, offline, sem chave
+      if (provedor !== 'agnes' && provedor !== 'alternativo' && !imagem_referencia) {
+        const motivo = motivoLocalIndisponivel();
+        if (!motivo) {
+          reportProgress(context, { tool: 'gerar_imagem', provider: 'local', status: 'generating', message: 'Gerando a imagem aqui no seu PC (grátis, offline). Pode levar alguns minutos…' });
+          const r = await gerarImagemLocal({ prompt: descricao, largura, altura });
+          if (r.sucesso) {
+            const bytes = statSync(r.arquivo).size;
+            return {
+              success: true, provider: 'local', type: 'image', status: 'completed', prompt: descricao,
+              arquivo: r.arquivo, largura: r.largura, altura: r.altura, segundos: r.segundos, modelo: r.modelo,
+              imageUrl: bytes < 3_000_000 ? `data:image/png;base64,${readFileSync(r.arquivo).toString('base64')}` : undefined,
+              images: bytes < 3_000_000 ? [`data:image/png;base64,${readFileSync(r.arquivo).toString('base64')}`] : [],
+              message: `Imagem gerada localmente em ${r.segundos}s e salva em ${r.arquivo}.`,
+            };
+          }
+          diagnostico.push(`local: falhou (${r.error || r.aviso})`);
+        } else diagnostico.push(`local: ${motivo}`);
+      }
+
       // Camada 1: FreeLLMAPI (mesmo proxy dos LLMs free)
       if (provedor !== 'agnes' && provedor !== 'alternativo' && isFreeLLMApiMediaConfigured()) {
         try {
@@ -75,8 +100,9 @@ export default {
         } catch (mediaError) {
           if (context.signal?.aborted) throw mediaError;
           console.warn(`  [gerar_imagem] FreeLLMAPI falhou: ${mediaError.message?.slice(0, 80)}`);
+          diagnostico.push(`FreeLLMAPI: ${/fetch failed|ECONNREFUSED|conectar/i.test(mediaError.message || '') ? 'o serviço não está rodando (npm run freellmapi)' : String(mediaError.message).slice(0, 80)}`);
         }
-      }
+      } else if (provedor !== 'agnes' && provedor !== 'alternativo') diagnostico.push('FreeLLMAPI: FREELLMAPI_URL não configurada');
 
       // Camada 2: Cloudflare Workers AI — free tier generativo (10k neurons/dia)
       if (provedor !== 'agnes' && provedor !== 'alternativo' && isCloudflareMediaConfigured()) {
@@ -91,8 +117,9 @@ export default {
         } catch (mediaError) {
           if (context.signal?.aborted) throw mediaError;
           console.warn(`  [gerar_imagem] Cloudflare falhou: ${mediaError.message?.slice(0, 80)}`);
+          diagnostico.push(`Cloudflare: ${String(mediaError.message).slice(0, 80)}`);
         }
-      }
+      } else if (provedor !== 'agnes' && provedor !== 'alternativo') diagnostico.push('Cloudflare: sem CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID (chave gratuita em cloudflare.com)');
 
       // Opt-in explícito: Agnes só quando o usuário pede provedor='agnes'
       if (provedor === 'agnes' && isAgnesConfigured()) {
@@ -113,9 +140,10 @@ export default {
       if (imagem_referencia) throw new Error('A transformação de imagem exige que a Agnes esteja ativada (provedor=agnes).');
 
       // Nenhuma camada disponível — mensagem clara em vez de fallback silencioso.
+      diagnostico.push('Agnes: só é usada se você pedir explicitamente (provedor=agnes)');
       throw new Error(
-        'Nenhum motor de imagem disponível. Configure o FreeLLMAPI (FREELLMAPI_URL) '
-        + 'ou a Cloudflare Workers AI (CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID) no .env.'
+        'Nenhum motor de imagem funcionou agora. Situação de cada um → ' + diagnostico.join(' | ') + '. '
+        + 'O caminho grátis e aberto é o local (Z-Image-Turbo); assim que os modelos terminarem de baixar ele passa a gerar sozinho.'
       );
     } catch (error) {
       return {

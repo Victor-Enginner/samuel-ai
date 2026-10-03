@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { dirMidia, dentroDePermitida } from '../system/storage.js';
 import { falConfigured, runFal } from './providers/fal.js';
 import { openRouterConfigured, runOpenRouterVideo, listVideoModels } from './providers/openrouter.js';
 
@@ -50,7 +51,8 @@ export function statusProvedores(env = process.env) {
 const slug = (s) => String(s || 'video').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'video';
 
 export function pastaSaida(home = homedir()) {
-  const dir = join(home, 'Videos', 'Samuel', 'video_ia');
+  // com SAMUEL_MEDIA_DIR (ex.: disco D:) vai para lá; sem ele, ~/Videos/Samuel/video_ia como antes
+  const dir = home === homedir() && process.env.SAMUEL_MEDIA_DIR ? join(dirMidia({ home }), 'video_ia') : join(home, 'Videos', 'Samuel', 'video_ia');
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -95,8 +97,7 @@ export async function gerarVideoIa({ provedor = 'auto', prompt, modelo, duracao 
   const dir = pastaSaida(home);
   const base = `${new Date().toISOString().slice(0, 10)}_${slug(p)}_${randomUUID().slice(0, 6)}`;
   const destino = join(dir, `${base}.mp4`);
-  const homeR = resolve(home);
-  if (!resolve(destino).startsWith(homeR + sep)) throw new Error('destino fora do HOME');
+  if (!dentroDePermitida(destino, { home })) throw new Error('destino fora do HOME (ou das pastas configuradas)');
 
   let custo = null;
   let ident;

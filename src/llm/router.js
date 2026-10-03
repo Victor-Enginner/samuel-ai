@@ -22,6 +22,7 @@
  */
 
 import { sanitizeToolParameters } from './toolSchema.js';
+import { OR_FREE, NVIDIA, NVIDIA_BASE, TOKENROUTER, cota, tokenRouterPagoPermitido, tpm, estimarTokens } from './freeModels.js';
 import { logger } from '../monitor/logger.js';
 import { settings } from '../memory/index.js';
 import {
@@ -223,13 +224,60 @@ function orProvider(name, model, tier) {
   return {
     name,
     tier,
-    available: () => !!process.env.OPENROUTER_API_KEY,
-    call: (args) => callOpenAICompat({
-      baseUrl: 'https://openrouter.ai/api/v1',
-      apiKey:  process.env.OPENROUTER_API_KEY,
-      model,
-      ...args,
-    }),
+    model,
+    // a cota gratuita do OpenRouter é POR CONTA (todos os :free somam): sem cota restante, o provider some da cadeia
+    available: () => !!process.env.OPENROUTER_API_KEY && cota.podeUsar('openrouter_free'),
+    call: (args) => {
+      cota.registrar('openrouter_free');
+      return callOpenAICompat({
+        baseUrl: 'https://openrouter.ai/api/v1',
+        apiKey:  process.env.OPENROUTER_API_KEY,
+        model,
+        ...args,
+      });
+    },
+  };
+}
+
+// NVIDIA NIM (build.nvidia.com): OpenAI-compatível, chave grátis NVIDIA_API_KEY, ~40 RPM compartilhados entre os modelos
+function nvProvider(name, model, tier) {
+  return {
+    name,
+    tier,
+    model,
+    available: () => !!process.env.NVIDIA_API_KEY && cota.podeUsar('nvidia'),
+    call: (args) => {
+      cota.registrar('nvidia');
+      return callOpenAICompat({ baseUrl: NVIDIA_BASE, apiKey: process.env.NVIDIA_API_KEY, model, ...args });
+    },
+  };
+}
+
+// TokenRouter: gateway PAGO por token; só os modelos de ratio 0 são de graça. Os pagos exigem TOKENROUTER_ALLOW_PAID=1.
+// Verificado em 2026-09-20: com saldo US$0 o TokenRouter recusa (HTTP 403 "credit limit is insufficient") até os modelos de ratio 0.
+// Ao ver isso, todos os providers dele saem da cadeia por 6 h (em vez de gastar uma tentativa a cada 10 min).
+let _trSemSaldoAte = 0;
+export const _tokenRouterSemSaldo = () => Date.now() < _trSemSaldoAte;
+function _trMarcaSemSaldo(e) {
+  if (/credit limit is insufficient|insufficient (quota|credit|balance)/i.test(String(e?.message))) _trSemSaldoAte = Date.now() + 6 * 60 * 60_000;
+}
+function trProvider(name, def) {
+  return {
+    name,
+    tier: def.tier,
+    model: def.model,
+    paid: !!def.pago,
+    available: () => !!process.env.TOKENROUTER_API_KEY && !_tokenRouterSemSaldo() && (!def.pago || tokenRouterPagoPermitido()),
+    call: async (args) => {
+      try {
+        return await callOpenAICompat({
+          baseUrl: process.env.TOKENROUTER_BASE_URL || 'https://api.tokenrouter.com/v1',
+          apiKey:  process.env.TOKENROUTER_API_KEY,
+          model:   def.model,
+          ...args,
+        });
+      } catch (e) { _trMarcaSemSaldo(e); throw e; }
+    },
   };
 }
 
@@ -241,58 +289,14 @@ const ALL_PROVIDERS = {
   // OPENROUTER FREE — backbone principal (20 RPM cada, ~0 custo)
   // ══════════════════════════════════════════════════════════════════════════
 
-  // ── TIER: REASONING (raciocínio encadeado, análise profunda) ─────────────
+  // OpenRouter :free — só IDs presentes na lista viva (fonte única: llm/freeModels.js; npm run llm:sync audita)
+  ...Object.fromEntries(Object.entries(OR_FREE).map(([nome, v]) => [nome, orProvider(nome, v.model, v.tier)])),
 
-  // DeepSeek R1 — melhor modelo de reasoning free do mercado, chain-of-thought nativo
-  or_deepseek_r1: orProvider('or_deepseek_r1', 'deepseek/deepseek-r1:free', 'reasoning'),
+  // NVIDIA NIM — grátis com NVIDIA_API_KEY (cota própria, separada da do OpenRouter)
+  ...Object.fromEntries(Object.entries(NVIDIA).map(([nome, v]) => [nome, nvProvider(nome, v.model, v.tier)])),
 
-  // Qwen3 235B A22B — MoE massivo Alibaba, modo thinking, 40K ctx
-  or_qwen3_235b: orProvider('or_qwen3_235b', 'qwen/qwen3-235b-a22b:free', 'reasoning'),
-
-  // NVIDIA Llama 3.1 Nemotron Ultra 253B — o maior modelo free disponível
-  or_nemotron: orProvider('or_nemotron', 'nvidia/llama-3.1-nemotron-ultra-253b-v1:free', 'reasoning'),
-
-  // DeepSeek R1T Chimera — híbrido R1+V3, reasoning + velocidade
-  or_r1t_chimera: orProvider('or_r1t_chimera', 'tngtech/deepseek-r1t-chimera:free', 'reasoning'),
-
-  // ── TIER: CAPABLE (geral + ferramentas complexas) ─────────────────────────
-
-  // DeepSeek V3 0324 — melhor modelo geral free, excelente em tool-calling
-  or_deepseek_v3: orProvider('or_deepseek_v3', 'deepseek/deepseek-chat-v3-0324:free', 'capable'),
-
-  // Llama 4 Maverick — Meta's mais capaz, 1M ctx, multimodal
-  or_llama4_maverick: orProvider('or_llama4_maverick', 'meta-llama/llama-4-maverick:free', 'capable'),
-
-  // Llama 3.3 70B — referência em tool-calling, 128K ctx, muito confiável
-  or_llama33_70b: orProvider('or_llama33_70b', 'meta-llama/llama-3.3-70b-instruct:free', 'capable'),
-
-  // ── TIER: TOOLS (especializado em function-calling) ──────────────────────
-
-  // Mistral Small 3.1 24B — MELHOR tool-calling free do mercado, 128K ctx
-  or_mistral_small: orProvider('or_mistral_small', 'mistralai/mistral-small-3.1-24b-instruct:free', 'tools'),
-
-  // Llama 3.1 Tulu 405B — ótimo em seguir instruções complexas e tools
-  or_tulu_405b: orProvider('or_tulu_405b', 'allenai/llama-3.1-tulu-3-405b:free', 'tools'),
-
-  // ── TIER: FAST (velocidade máxima para respostas rápidas) ─────────────────
-
-  // Qwen3 30B — rápido, inteligente, modo thinking, excelente PT-BR
-  or_qwen3_30b: orProvider('or_qwen3_30b', 'qwen/qwen3-30b-a3b:free', 'fast'),
-
-  // Llama 4 Scout — Meta latest rápido, 10M ctx, multimodal
-  or_llama4_scout: orProvider('or_llama4_scout', 'meta-llama/llama-4-scout:free', 'fast'),
-
-  // Gemma 3 27B — Google, multilíngue excelente, ótimo PT-BR
-  or_gemma3_27b: orProvider('or_gemma3_27b', 'google/gemma-3-27b-it:free', 'fast'),
-
-  // Phi-4 — Microsoft, raciocínio compacto, 16K ctx, bom para reflexão
-  or_phi4: orProvider('or_phi4', 'microsoft/phi-4:free', 'fast'),
-
-  // Moonlight 16A — MoE rápido, 8B ativos de 16B total
-  or_moonlight: orProvider('or_moonlight', 'moonshotai/moonlight-16a-instruct:free', 'fast'),
-
-  // Rota automática gratuita — absorve mudanças no catálogo sem travar em model IDs antigos
-  or_auto_free: orProvider('or_auto_free', 'openrouter/free', 'auto'),
+  // TokenRouter — 1 modelo grátis + 1 barato (o barato só com TOKENROUTER_ALLOW_PAID=1)
+  ...Object.fromEntries(Object.entries(TOKENROUTER).map(([nome, v]) => [nome, trProvider(nome, v)])),
 
   // ══════════════════════════════════════════════════════════════════════════
   // TOKENROUTER / NARAROUTE — gateway free com Kimi K3 (2.8T) via API
@@ -302,7 +306,8 @@ const ALL_PROVIDERS = {
   tokenrouter_kimi_k3: {
     name:      'tokenrouter_kimi_k3',
     tier:      'top',
-    available: () => !!process.env.TOKENROUTER_API_KEY,
+    paid:      true, // ~US$3 entrada / US$15 saída por milhão de tokens (tabela pública): só com TOKENROUTER_ALLOW_PAID=1
+    available: () => !!process.env.TOKENROUTER_API_KEY && !_tokenRouterSemSaldo() && tokenRouterPagoPermitido(),
     call: (args) => callOpenAICompat({
       baseUrl: process.env.TOKENROUTER_BASE_URL || 'https://api.tokenrouter.com/v1',
       apiKey:  process.env.TOKENROUTER_API_KEY,
@@ -632,130 +637,89 @@ const ALL_PROVIDERS = {
 //
 const CHAINS = {
 
-  // ── FAST: Chat/conversa, respostas instantâneas ────────────────────────────
-  // Hardware: i7-3770S → cloud primeiro (0.3s) → local 3B se cloud falhar (~3s)
+  // ── FAST: chat/conversa. Ordem: provedores com cota própria PRIMEIRO; o OpenRouter free (50 req/dia) fica no fim ──
   fast: [
-    'cerebras',          // Cerebras 8B — latência mínima (~100ms, cloud)
-    'groq',              // Groq Qwen/Llama — ultra-rápido (~150ms, cloud)
-    'mistral',           // Mistral API — fallback rápido confirmado
-    'gemini',            // Gemini Flash — fallback confiável
-    'freellmapi_fast',   // FreeLLMAPI rápido (Qwen3 30B free)
-    'or_auto_free',      // OpenRouter escolhe uma rota free saudável
-    'or_qwen3_30b',      // Qwen3 30B free
-    'or_llama4_scout',   // Llama 4 Scout free
-    'or_gemma3_27b',     // Gemma 3 27B free
-    'or_phi4',           // Phi-4 free
-    'or_moonlight',      // Moonlight 16A free
-    'huggingface',       // HF Inference — fallback cloud adicional
-    'fcc_fast',          // Free Claude Code — proxy multi-provider free
-    'ollama_fast',       // llama3.2:3b local — ultra-leve ~3s no i7
-    'airllm',            // AirLLM local (70B+ layer-wise) — último recurso offline
-    'ollama',            // qualquer modelo instalado
+    'cerebras', 'groq',
+    'nv_gptoss20', 'nv_gemma4',               // NVIDIA NIM (0,7–1,6 s medidos; cota própria)
+    'mistral', 'gemini',
+    'freellmapi_fast',
+    'tokenrouter_free',                       // TokenRouter (modelo de ratio 0)
+    'or_nemotron_lightning', 'or_qwen3_30b', 'or_gemma4_26b', 'or_auto_free',
+    'huggingface', 'fcc_fast',
+    'ollama_fast',       // llama3.2:3b local
+    'airllm',            // 70B+ layer-wise offline — último recurso
+    'ollama',
   ],
 
-  // ── SIMPLE: alias de fast ─────────────────────────────────────────────────
   simple: [
-    'cerebras', 'groq', 'mistral', 'gemini', 'or_auto_free', 'or_qwen3_30b',
-    'or_llama4_scout', 'or_gemma3_27b', 'or_phi4', 'huggingface', 'fcc_fast', 'ollama_fast', 'ollama',
+    'cerebras', 'groq', 'nv_gptoss20', 'mistral', 'gemini', 'tokenrouter_free',
+    'or_auto_free', 'or_qwen3_30b', 'or_gemma4_26b', 'huggingface', 'fcc_fast', 'ollama_fast', 'ollama',
   ],
 
-  // ── NANO: tarefas utilitárias locais (Salto 3, Auditoria 2026-09-16) ───────
-  // Query rewrite, sumarização rolante, classificação de plano, formatação de
-  // tool results. 1.5B local (qwen2.5:1.5b) → nunca vai à nuvem salvo se não houver.
-  // Economiza as chamadas utilitárias que hoje acordam o 7B local ou a nuvem.
+  // ── NANO: utilitárias locais (query rewrite, sumarização, classificação) — nunca vai à nuvem salvo se não houver local ──
   nano: [
-    'ollama_nano',       // qwen2.5:1.5b — <1s por tarefa utilitária no i7
-    'ollama_fast',       // 3B local — fallback se nano não instalado
-    'cerebras', 'groq',  // só se NENHUM modelo local leve existir
+    'ollama_nano', 'ollama_fast',
+    'nv_gptoss20', 'nv_gemma4',   // NVIDIA NIM: cota própria (0,7–1,6 s medidos) — não gasta o TPM do Groq que a resposta principal precisa
+    'cerebras', 'groq',
   ],
 
-  // ── TOOLS: Function-calling preciso ───────────────────────────────────────
-  // qwen2.5:7b é excelente em tools e já está instalado
+  // ── TOOLS: function-calling preciso ──
   tools: [
-    'groq_large',         // Groq 70B/120B — rápido E confiável em tool-calling (cloud) ⭐
-    'cerebras_large',     // Cerebras 70B — ultra-rápido
-    'mistral',            // Mistral API — fallback cloud rápido
-    'gemini',             // Gemini 2.5 Flash — tools nativo
-    'freellmapi_tools',  // FreeLLMAPI especializado em tools (Mistral Small free)
-    'or_auto_free',       // rota free automática (pode variar por capacidade)
-    'or_mistral_small',   // Mistral Small 3.1 — melhor tool-calling free (backup)
-    'or_deepseek_v3',     // DeepSeek V3 free
-    'or_llama33_70b',     // Llama 3.3 70B free
-    'or_llama4_maverick', // Llama 4 Maverick free
-    'ollama_tools',       // qwen2.5:7b local — fallback offline (sem rate limit)
-    'ollama',
-  ],
-
-  // ── COMPLEX: Tarefas longas, análise, escrita longa ───────────────────────
-  // mistral:latest (já instalado, 7B) para offline; cloud para máxima qualidade
-  complex: [
-    'groq_large',         // Groq 70B/120B — rápido e confiável (cloud) ⭐
-    'tokenrouter_kimi_k3', // Kimi K3 2.8T via TokenRouter — free
-    'cerebras_large',     // Cerebras 70B
-    'gemini',             // Gemini 2.5 Flash — 1M ctx
-    'mistral',            // Mistral API
-    'freellmapi_complex', // FreeLLMAPI complexo (DeepSeek V3 free)
-    'or_auto_free',       // rota free automática
-    'or_deepseek_v3',     // DeepSeek V3 free (backup)
-    'or_qwen3_235b',      // Qwen3 235B free
-    'or_llama4_maverick', // Llama 4 Maverick free
-    'huggingface',        // HF Inference
-    'ollama_large',       // mistral:latest local — fallback offline
-    'ollama',
-  ],
-
-  // ── REASONING: Análise profunda, raciocínio encadeado ─────────────────────
-  // deepseek-r1:8b local É o melhor reasoning disponível no seu hardware
-  reasoning: [
-    'groq_large',         // Groq 70B/120B — rápido e CONFIÁVEL (cloud) ⭐
-    'tokenrouter_kimi_k3', // Kimi K3 2.8T via TokenRouter — o maior open-weight do mundo
-    'cerebras_large',     // Cerebras 70B
-    'gemini',             // Gemini 2.5 Flash
-    'mistral',            // Mistral API
-    'freellmapi',         // FreeLLMAPI genérico (auto-roteamento entre 635+ endpoints)
-    'nararoute_kimi_k3',  // Kimi K3 via NaraRoute (fallback do TokenRouter)
-    'fcc',                // Free Claude Code — proxy multi-provider free
-    'or_auto_free',       // rota free automática
-    'or_deepseek_r1',     // DeepSeek R1 free (backup)
-    'or_qwen3_235b',      // Qwen3 235B free
-    'or_r1t_chimera',     // R1T Chimera free
-    'or_deepseek_v3',     // DeepSeek V3 free
-    'huggingface',        // HF Inference
-    'ollama_reasoning',   // deepseek-r1:8b local — fallback offline
-    'airllm',             // AirLLM (70B+ layer-wise) — recurso final offline
-    'ollama_large', 'ollama',
-  ],
-
-  // ── VISION: Análise de imagem/tela (screen_analysis) ─────────────────────
-  vision: [
-    'groq_vision',        // Llama 4 Scout no Groq — rápido, grátis e confiável ⭐
-    'ollama_vision',      // llava local — se instalado (offline, sem cota)
-    'gemini',             // Gemini 2.5 Flash — quando a cota voltar
-    'gemini_pro',         // Gemini 2.5 Pro
-  ],
-
-  // ── CODE: Geração e análise de código ─────────────────────────────────────
-  code: [
-    'ollama_coder',       // qwen2.5-coder:7b local — se instalado
-    'groq_large',         // Groq 70B — rápido e confirmado
-    'gemini',             // Gemini — código e contexto longo
-    'mistral',            // Mistral API
-    'or_auto_free',       // rota free automática
-    'or_deepseek_v3',     // DeepSeek V3 — excelente em código (cloud)
-    'or_qwen3_235b',      // Qwen3 235B free
-    'huggingface',
-    'fcc',                // Free Claude Code — agente de código free
+    'groq_large', 'cerebras_large',
+    'nv_nemotron_super', 'nv_gptoss20', 'nv_gemma4',  // NVIDIA NIM (tool-calling verificado)
+    'mistral', 'gemini',
+    'freellmapi_tools',
+    'or_nex_pro', 'or_nemotron_super', 'or_auto_free',
     'ollama_tools', 'ollama',
   ],
 
-  // ── OFFLINE: Sem internet ─────────────────────────────────────────────────
-  // Usa o melhor disponível localmente, do mais capaz ao mais leve
+  // ── COMPLEX: análise e escrita longas ──
+  complex: [
+    'groq_large',
+    'tokenrouter_kimi_k3',   // PAGO (~US$3/15 por milhão): só entra com TOKENROUTER_ALLOW_PAID=1
+    'cerebras_large',
+    'nv_nemotron_ultra', 'nv_gemma4',                          // NVIDIA NIM (Kimi/DeepSeek/GLM levam 20–70 s: fora do chat)
+    'gemini', 'mistral',
+    'freellmapi_complex',
+    'or_nemotron_super', 'or_gemma4_31b', 'or_auto_free',
+    'huggingface', 'ollama_large', 'ollama',
+  ],
+
+  // ── REASONING: raciocínio encadeado ──
+  reasoning: [
+    'groq_large',
+    'tokenrouter_kimi_k3',   // PAGO (opt-in)
+    'cerebras_large',
+    'nv_nemotron_ultra', 'nv_nemotron_super',                  // NVIDIA NIM (4,8 s / 1,8 s)
+    'gemini', 'mistral',
+    'freellmapi', 'nararoute_kimi_k3',
+    'fcc',
+    'or_nemotron_ultra', 'or_inkling', 'or_auto_free',
+    'huggingface',
+    'ollama_reasoning', 'airllm', 'ollama_large', 'ollama',
+  ],
+
+  // ── VISION ──
+  vision: [
+    'groq_vision',
+    'nv_vision',             // Llama 3.2 90B Vision (NVIDIA NIM)
+    'ollama_vision',
+    'gemini', 'gemini_pro',
+  ],
+
+  // ── CODE ──
+  code: [
+    'ollama_coder', 'groq_large',
+    'nv_nemotron_super', 'nv_gptoss20',                        // NVIDIA NIM
+    'gemini', 'mistral',
+    'or_laguna', 'or_north_code', 'or_auto_free',
+    'huggingface', 'fcc',
+    'ollama_tools', 'ollama',
+  ],
+
+  // ── OFFLINE ──
   offline: [
-    'ollama_reasoning',   // deepseek-r1:8b (se instalado)
-    'ollama_large',       // mistral:latest (já instalado)
-    'ollama_tools',       // qwen2.5:7b (já instalado)
-    'ollama_coder',       // qwen2.5-coder:7b (se instalado)
-    'ollama_fast',        // llama3.2:3b (se instalado)
+    'ollama_reasoning', 'ollama_large', 'ollama_tools', 'ollama_coder', 'ollama_fast',
     'odysseus', 'ollama',
   ],
 };
@@ -764,6 +728,10 @@ const CHAINS = {
 // raciocínio profundo, texto longo e código. Os demais (comandos, conversa curta)
 // vão para a NUVEM primeiro, que é muito mais rápida em hardware modesto.
 const LOCAL_FIRST_PROFILES = new Set(['reasoning', 'complex', 'code', 'offline']);
+
+// Perfis com ordem FIXA (sem reordenar por saúde): a saúde favorece quem já tem histórico (o Groq) e desfaria a decisão de
+// manter as chamadas utilitárias (nano) fora do Groq, cuja cota de 8000 tokens/min a resposta principal precisa.
+const PINNED_PROFILES = new Set(['nano']);
 
 export function getChainForProfile(profile, { forceLocal = false } = {}) {
   const order = CHAINS[profile] ?? CHAINS.simple;
@@ -775,7 +743,7 @@ export function getChainForProfile(profile, { forceLocal = false } = {}) {
     .map(name => ALL_PROVIDERS[name])
     .filter(Boolean)
     .filter(p => p.available())
-    .sort((a, b) => _healthScore(b.name) - _healthScore(a.name));
+    .sort((a, b) => (PINNED_PROFILES.has(profile) ? 0 : _healthScore(b.name) - _healthScore(a.name)));
 
   // Modos explícitos são estritos: cloud nunca tenta local e local nunca vaza dados à nuvem.
   const local = providers.filter(isLocalProvider);
@@ -804,7 +772,7 @@ export function getChainForProfile(profile, { forceLocal = false } = {}) {
 function getFallbackChain({ forceLocal = false } = {}) {
   const order = process.env.LLM_FALLBACK_ORDER
     ? process.env.LLM_FALLBACK_ORDER.split(',').map(s => s.trim())
-    : ['groq', 'or_deepseek_v3', 'or_qwen3_30b', 'mistral', 'gemini', 'odysseus', 'ollama'];
+    : ['groq', 'nv_nemotron_super', 'or_qwen3_30b', 'mistral', 'gemini', 'odysseus', 'ollama'];
 
   const available = order
     .map(name => ALL_PROVIDERS[name])
@@ -1228,6 +1196,8 @@ const PROVIDER_LABELS = {
 };
 function _providerLabel(name) {
   if (name.startsWith('or_')) return 'OpenRouter';
+  if (name.startsWith('nv_')) return 'NVIDIA';
+  if (name.startsWith('tokenrouter')) return 'TokenRouter';
   if (name.startsWith('ollama')) return 'modelo local';
   return PROVIDER_LABELS[name] || name;
 }
@@ -1281,8 +1251,18 @@ function _recordUsageFailure(provider, profileLabel, latencyMs, error) {
   _saveUsageSoon();
 }
 
+/** Provedores cujo limite de tokens/min já está quase cheio vão para o FIM da cadeia (ainda são tentados, mas por último). */
+function _ordenarPorTpm(chain, est) {
+  const livres = [], cheios = [];
+  for (const p of chain) (tpm.saturado(p.name, est) ? cheios : livres).push(p);
+  if (cheios.length && livres.length) logger.info('router', `⚖ TPM cheio em ${cheios.map((p) => p.name).join(', ')} (~${est} tok): passando à frente ${livres[0].name}`);
+  return cheios.length ? [...livres, ...cheios] : chain;
+}
+
 async function _runWithFallback(chain, llmArgs, profileLabel, hints = {}) {
   llmArgs.reasoningEffort ??= _reasoningEffortFor(profileLabel);
+  const _est = estimarTokens(llmArgs);
+  chain = _ordenarPorTpm(chain, _est);
   if (chain.length === 0) {
     const mode = routingMode(process.env, hints.forceLocal);
     const error = new Error(`Nenhum provider disponível para o modo ${mode}.`);
@@ -1301,6 +1281,7 @@ async function _runWithFallback(chain, llmArgs, profileLabel, hints = {}) {
       logger.debug('router', `⏭ ${provider.name} (cooldown ${remaining}s)`);
     },
     onAttempt: provider => {
+      tpm.registrar(provider.name, _est);
       logger.info('router', `🤖 ${provider.name} [${profileLabel}]`);
       _emitRouterEvent({
         type: 'provider_attempt', sessionId: hints.sessionId, provider: provider.name,
@@ -1490,6 +1471,8 @@ const STREAM_PROVIDERS = new Set([
   ...Object.keys(_OLLAMA_STREAM_ROLES),
   // Todos os providers OpenRouter
   ...Object.keys(ALL_PROVIDERS).filter(k => k.startsWith('or_')),
+  // NVIDIA NIM (OpenAI-compatível)
+  ...Object.keys(NVIDIA),
 ]);
 
 function _streamConfig(provider) {
@@ -1499,15 +1482,22 @@ function _streamConfig(provider) {
     const model = _pickOllamaModel(_OLLAMA_STREAM_ROLES[name], true);
     return (args) => streamOllamaNative({ model, ...args });
   }
+  if (name in NVIDIA) {
+    return (args) => {
+      cota.registrar('nvidia');
+      return streamOpenAICompat({ baseUrl: NVIDIA_BASE, apiKey: process.env.NVIDIA_API_KEY, model: NVIDIA[name].model, ...args });
+    };
+  }
   if (name.startsWith('or_')) {
-    const model = ALL_PROVIDERS[name]?.call.toString().match(/'([^']+:free[^']*)'/)?.[1]
-      || 'openrouter/auto';
-    return (args) => streamOpenAICompat({
-      baseUrl: 'https://openrouter.ai/api/v1',
-      apiKey:  process.env.OPENROUTER_API_KEY,
-      model:   _OR_MODELS[name] || model,
-      ...args,
-    });
+    return (args) => {
+      cota.registrar('openrouter_free');
+      return streamOpenAICompat({
+        baseUrl: 'https://openrouter.ai/api/v1',
+        apiKey:  process.env.OPENROUTER_API_KEY,
+        model:   _OR_MODELS[name] || 'openrouter/free',
+        ...args,
+      });
+    };
   }
   const CONFIG = {
     groq:         (args) => streamOpenAICompat({ baseUrl: 'https://api.groq.com/openai/v1',           apiKey: process.env.GROQ_API_KEY || process.env.LLM_API_KEY,         model: process.env.LLM_MODEL        || 'qwen/qwen3.8-27b',        ...args }),
@@ -1525,21 +1515,9 @@ function _streamConfig(provider) {
 
 // Mapa explícito de modelos OR para stream
 const _OR_MODELS = {
-  or_deepseek_r1:     'deepseek/deepseek-r1:free',
-  or_qwen3_235b:      'qwen/qwen3-235b-a22b:free',
-  or_nemotron:        'nvidia/llama-3.1-nemotron-ultra-253b-v1:free',
-  or_r1t_chimera:     'tngtech/deepseek-r1t-chimera:free',
-  or_deepseek_v3:     'deepseek/deepseek-chat-v3-0324:free',
-  or_llama4_maverick: 'meta-llama/llama-4-maverick:free',
-  or_llama33_70b:     'meta-llama/llama-3.3-70b-instruct:free',
-  or_mistral_small:   'mistralai/mistral-small-3.1-24b-instruct:free',
-  or_tulu_405b:       'allenai/llama-3.1-tulu-3-405b:free',
-  or_qwen3_30b:       'qwen/qwen3-30b-a3b:free',
-  or_llama4_scout:    'meta-llama/llama-4-scout:free',
-  or_gemma3_27b:      'google/gemma-3-27b-it:free',
-  or_phi4:            'microsoft/phi-4:free',
-  or_moonlight:       'moonshotai/moonlight-16a-instruct:free',
-  or_auto_free:       'openrouter/free',
+  ...Object.fromEntries(Object.entries(OR_FREE).map(([n, v]) => [n, v.model])),
+  ...Object.fromEntries(Object.entries(NVIDIA).map(([n, v]) => [n, v.model])),
+  ...Object.fromEntries(Object.entries(TOKENROUTER).map(([n, v]) => [n, v.model])),
 };
 
 export async function* callLLMStream(args) {
@@ -1564,7 +1542,8 @@ export async function* callLLMStream(args) {
     throw error;
   }
 
-  for (const provider of chain) {
+  const _estS = estimarTokens(llmArgs);
+  for (const provider of _ordenarPorTpm(chain, _estS)) {
     if (_isCooling(provider.name)) continue;
     if (llmArgs.signal?.aborted) throw createAbortError();
     const remainingMs = deadlineMs - (Date.now() - startedAt);
@@ -1572,6 +1551,7 @@ export async function* callLLMStream(args) {
     const timeoutMs = Math.min(_providerTimeout(provider), remainingMs);
     const attemptSignal = _requestSignal(llmArgs.signal, timeoutMs);
 
+    tpm.registrar(provider.name, _estS);
     const streamFn = STREAM_PROVIDERS.has(provider.name) ? _streamConfig(provider) : null;
     _emitRouterEvent({
       type: 'provider_attempt', sessionId: hints?.sessionId, provider: provider.name,

@@ -10,12 +10,29 @@
       "caminho": "C:\\Users\\Victor Ads\\Desktop\\MONEY PRINTER",
       "marcador": "Backend/main.py",
       "processos": [
-        { "nome": "api", "cmd": [".venv\\Scripts\\python.exe", "Backend/main.py"], "saude": "http://127.0.0.1:8080/api/models" },
-        { "nome": "worker", "cmd": [".venv\\Scripts\\python.exe", "Backend/worker.py"] }
+        {
+          "nome": "api",
+          "cmd": [
+            ".venv\\Scripts\\python.exe",
+            "Backend/main.py"
+          ],
+          "saude": "http://127.0.0.1:8080/api/models"
+        },
+        {
+          "nome": "worker",
+          "cmd": [
+            ".venv\\Scripts\\python.exe",
+            "Backend/worker.py"
+          ]
+        }
       ],
       "timeout_s": 45,
       "url": "http://localhost:3000",
-      "requer": ["chave de LLM gratuita (Groq/Gemini/OpenRouter) ou Ollama local — configurada no .env do próprio MoneyPrinter", "PEXELS_API_KEY no .env do MoneyPrinter", "ImageMagick (legendas)"],
+      "requer": [
+        "chave de LLM gratuita (Groq/Gemini/OpenRouter) ou Ollama local — configurada no .env do próprio MoneyPrinter",
+        "PEXELS_API_KEY no .env do MoneyPrinter",
+        "ImageMagick (legendas)"
+      ],
       "custo": "gratuito com LLM free-tier/local",
       "controle": "tool `moneyprinter` (gerar, job, cancelar, ultimo_video)"
     },
@@ -27,17 +44,56 @@
       "caminho": "external/open-generative-ai",
       "marcador": "package.json",
       "instalar": [
-        { "cmd": ["git", "submodule", "update", "--init", "--recursive", "--depth", "1"], "rotulo": "baixar submódulos (3 repositórios de terceiros)" },
-        { "cmd": ["npm", "install", "--ignore-scripts"], "rotulo": "instalar dependências (sem scripts de ciclo de vida)" },
-        { "cmd": ["npm", "run", "build:packages"], "rotulo": "compilar pacotes internos" }
+        {
+          "cmd": [
+            "git",
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+            "--depth",
+            "1"
+          ],
+          "rotulo": "baixar submódulos (3 repositórios de terceiros)"
+        },
+        {
+          "cmd": [
+            "npm",
+            "install",
+            "--ignore-scripts"
+          ],
+          "rotulo": "instalar dependências (sem scripts de ciclo de vida)"
+        },
+        {
+          "cmd": [
+            "npm",
+            "run",
+            "build:packages"
+          ],
+          "rotulo": "compilar pacotes internos"
+        }
       ],
       "prontidao": "node_modules",
       "processos": [
-        { "nome": "web", "cmd": ["npm", "run", "dev", "--", "-p", "3100"], "saude": "http://127.0.0.1:3100/" }
+        {
+          "nome": "web",
+          "cmd": [
+            "npm",
+            "run",
+            "dev",
+            "--",
+            "-p",
+            "3100"
+          ],
+          "saude": "http://127.0.0.1:3100/"
+        }
       ],
       "timeout_s": 90,
       "url": "http://localhost:3100",
-      "requer": ["chave de acesso da MuAPI (muapi.ai) — colada por VOCÊ na interface; a geração hospedada consome créditos da MuAPI", "Node 18+"],
+      "requer": [
+        "chave de acesso da MuAPI (muapi.ai) — colada por VOCÊ na interface; a geração hospedada consome créditos da MuAPI",
+        "Node 18+"
+      ],
       "custo": "app gratuito; modelos hospedados são pagos por crédito (MuAPI). Modo local (só no app desktop Electron, não no npm run dev): imagem via sd.cpp; vídeo local exige servidor Wan2GP com GPU CUDA/ROCm — inviável na RX 580.",
       "controle": "tool `apps_externas` (instalar, iniciar, parar, abrir)"
     },
@@ -49,16 +105,44 @@
       "caminho": "external/open-higgsfield-ai",
       "marcador": "package.json",
       "instalar": [
-        { "cmd": ["npm", "install", "--ignore-scripts"], "rotulo": "instalar dependências (sem scripts de ciclo de vida)" },
-        { "cmd": ["npm", "run", "build:studio"], "rotulo": "compilar o pacote studio" }
+        {
+          "cmd": [
+            "npm",
+            "install",
+            "--ignore-scripts"
+          ],
+          "rotulo": "instalar dependências (sem scripts de ciclo de vida)"
+        },
+        {
+          "cmd": [
+            "npm",
+            "run",
+            "build:studio"
+          ],
+          "rotulo": "compilar o pacote studio"
+        }
       ],
       "prontidao": "node_modules",
       "processos": [
-        { "nome": "web", "cmd": ["npm", "run", "dev", "--", "-p", "3200"], "saude": "http://127.0.0.1:3200/" }
+        {
+          "nome": "web",
+          "cmd": [
+            "npm",
+            "run",
+            "dev",
+            "--",
+            "-p",
+            "3200"
+          ],
+          "saude": "http://127.0.0.1:3200/"
+        }
       ],
       "timeout_s": 90,
       "url": "http://localhost:3200",
-      "requer": ["chave de acesso da MuAPI — colada por VOCÊ na interface", "Node 18+"],
+      "requer": [
+        "chave de acesso da MuAPI — colada por VOCÊ na interface",
+        "Node 18+"
+      ],
       "custo": "app gratuito; geração hospedada é paga por crédito (MuAPI)",
       "controle": "tool `apps_externas` (instalar, iniciar, parar, abrir)"
     },
@@ -69,14 +153,29 @@
       "tipo": "docker",
       "caminho": "external/open-notebook",
       "marcador": "docker-compose.yml",
-      "exige": ["docker"],
+      "exige": [
+        "docker"
+      ],
       "instalar": [],
       "processos": [
-        { "nome": "compose", "cmd": ["docker", "compose", "up", "-d"], "saude": "http://127.0.0.1:8502/", "termina": true }
+        {
+          "nome": "compose",
+          "cmd": [
+            "docker",
+            "compose",
+            "up",
+            "-d"
+          ],
+          "saude": "http://127.0.0.1:8502/",
+          "termina": true
+        }
       ],
       "timeout_s": 180,
       "url": "http://localhost:8502",
-      "requer": ["Docker Desktop (virtualização habilitada na BIOS)", "chave de um provedor de LLM/embeddings configurada na interface do próprio app"],
+      "requer": [
+        "Docker Desktop (virtualização habilitada na BIOS)",
+        "chave de um provedor de LLM/embeddings configurada na interface do próprio app"
+      ],
       "custo": "gratuito (local); LLM/embeddings dependem do provedor escolhido",
       "controle": "tool `apps_externas` (iniciar/parar só funcionam com Docker instalado)"
     },
@@ -89,11 +188,98 @@
       "marcador": "package.json",
       "binario": "mmx",
       "instalar": [
-        { "cmd": ["npm", "install", "-g", "mmx-cli"], "rotulo": "instalar o CLI globalmente (pacote npm mmx-cli)" }
+        {
+          "cmd": [
+            "npm",
+            "install",
+            "-g",
+            "mmx-cli"
+          ],
+          "rotulo": "instalar o CLI globalmente (pacote npm mmx-cli)"
+        }
       ],
-      "requer": ["assinatura MiniMax Token Plan (paga)", "login feito por VOCÊ: mmx auth login (a chave nunca passa pelo Samuel)"],
+      "requer": [
+        "assinatura MiniMax Token Plan (paga)",
+        "login feito por VOCÊ: mmx auth login (a chave nunca passa pelo Samuel)"
+      ],
       "custo": "PAGO (exige Token Plan da MiniMax)",
       "controle": "tool `minimax_cli`"
+    },
+    {
+      "id": "fooocus",
+      "nome": "Fooocus (imagem por IA local, SDXL)",
+      "tipo": "python-local",
+      "caminho": "external/fooocus",
+      "marcador": "entry_with_update.py",
+      "descricao": "Gerador de imagens SDXL local, prompt simples. Projeto em modo \"somente correções\" (LTS). GPL-3.0.",
+      "requer": [
+        "Python + PyTorch; no seu AMD RX 580 só via DirectML (beta): \"cerca de 3x mais lento que uma RTX 3XXX\" e mínimo de 8 GB de VRAM (README)",
+        "download de ~6,5 GB de modelos na primeira execução (precisa da sua autorização)",
+        "não testado neste PC"
+      ],
+      "custo": "grátis (open source, roda offline)",
+      "controle": "somente status por enquanto: ainda não há instalador/inicializador configurado"
+    },
+    {
+      "id": "openhands",
+      "nome": "OpenHands (agente de desenvolvimento)",
+      "tipo": "node-local",
+      "caminho": "external/openhands",
+      "marcador": "package.json",
+      "descricao": "Agent Canvas: interface para rodar agentes de código (OpenHands, Claude Code, Codex…) local, em Docker ou VM. MIT.",
+      "requer": [
+        "Node 22.12+ (você tem 24) e o gerenciador `uv` (não instalado)",
+        "chave de um LLM (pode ser NVIDIA/Groq/OpenRouter, que já estão no Samuel)",
+        "Docker só para o modo com sandbox (não instalado)"
+      ],
+      "custo": "grátis (open source); o LLM que ele usar tem a própria cota",
+      "controle": "somente status por enquanto"
+    },
+    {
+      "id": "public-apis",
+      "nome": "public-apis (lista de ~1.850 APIs gratuitas)",
+      "tipo": "referencia",
+      "caminho": "external/public-apis",
+      "marcador": "README.md",
+      "descricao": "Base do catálogo pesquisável do Samuel (data/public_apis_catalogo.json).",
+      "requer": [],
+      "custo": "grátis",
+      "controle": "tool `apis_publicas_catalogo` (buscar, categorias, testar)"
+    },
+    {
+      "id": "awesome-cli-coding-agents",
+      "nome": "awesome-cli-coding-agents (lista)",
+      "tipo": "referencia",
+      "caminho": "external/awesome-cli-coding-agents",
+      "marcador": "README.md",
+      "descricao": "Diretório curado de agentes de código de terminal (OpenCode, Aider, Goose, Pi…). Referência para a \"máquina de codar\" do Samuel.",
+      "requer": [],
+      "custo": "grátis (documentação)",
+      "controle": "leitura"
+    },
+    {
+      "id": "awesome-ai-hacking-agents",
+      "nome": "Awesome-AI-Hacking-Agents (lista)",
+      "tipo": "referencia",
+      "caminho": "external/awesome-ai-hacking-agents",
+      "marcador": "README.md",
+      "descricao": "Lista de agentes de IA ofensivos/pentest. Guardada SÓ como leitura de referência; o Samuel não executa nenhum deles. Uso legítimo: estudo, defesa, CTF e sistemas SEUS.",
+      "requer": [],
+      "custo": "grátis (documentação)",
+      "controle": "leitura"
+    },
+    {
+      "id": "halofy",
+      "nome": "Halofy (governança/identidade para agentes)",
+      "tipo": "referencia",
+      "caminho": "external/halofy",
+      "marcador": "README.md",
+      "descricao": "Camada aberta de identidade, política, auditoria e apagamento assinado para agentes de IA (AGPL-3.0, Node 22). Referência para o portão de aprovação do Samuel.",
+      "requer": [
+        "Node 22"
+      ],
+      "custo": "grátis (open source)",
+      "controle": "leitura"
     }
   ]
 }

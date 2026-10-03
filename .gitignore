@@ -6,6 +6,7 @@
 data/*
 !data/modelos_ia.json
 !data/apps_externas.json
+!data/public_apis_catalogo.json
 
 # Dependências
 node_modules/

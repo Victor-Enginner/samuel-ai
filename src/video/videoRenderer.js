@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readdirSync, copyFileSync, writeFileSync, statSy
 import { join, dirname, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { dirMidia, dentroDePermitida } from '../system/storage.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SLIDES_PY = join(HERE, 'render_slides.py');
@@ -96,9 +97,10 @@ export function buildSrt(scenes) {
 
 /** Pasta de saída: SEMPRE dentro do HOME do usuário; nunca reaproveita (e portanto nunca sobrescreve) uma pasta existente. */
 export function resolveOutDir(saidaDir, titulo, home = homedir()) {
-  const base = saidaDir ? resolve(saidaDir) : join(home, 'Pictures', 'Samuel', 'videos');
+  // pasta de mídia configurável (SAMUEL_MEDIA_DIR, ex.: no disco D:) além do HOME; nunca raiz de drive nem fora dessas áreas
+  const base = saidaDir ? resolve(saidaDir) : join(dirMidia({ home }), 'videos');
   const homeR = resolve(home);
-  if (base !== homeR && !base.startsWith(homeR + sep)) throw new Error(`saída fora do HOME não é permitida: ${base}`);
+  if (base !== homeR && !dentroDePermitida(base, { home })) throw new Error(`saída fora do HOME (ou das pastas configuradas) não é permitida: ${base}`);
   if (base === homeR) throw new Error('escolha uma subpasta (não a raiz do HOME)');
   const day = new Date().toISOString().slice(0, 10);
   let dir = saidaDir ? base : join(base, `${day}_${slugify(titulo)}`);

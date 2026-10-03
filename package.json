@@ -17,7 +17,8 @@
     "test:router": "node --test tests/sprint2a_router_resilience.test.mjs",
     "test:telemetry": "node --test tests/sprint2b_llm_telemetry.test.mjs tests/sprint2b_dashboard_contract.test.mjs",
     "audit:security": "npm audit --omit=dev",
-    "evolve": "node --env-file=.env scripts/evolution/evolve.mjs"
+    "evolve": "node --env-file=.env scripts/evolution/evolve.mjs",
+    "llm:sync": "node --env-file=.env scripts/llm_sync.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",

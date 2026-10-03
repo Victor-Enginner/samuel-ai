@@ -85,9 +85,9 @@ test('id desconhecido é rejeitado (o modelo não injeta comando/caminho)', asyn
   assert.equal(sem.sucesso, false);
 });
 
-test('registro real: 5 apps, campos obrigatórios, portas sem conflito, npm install sem scripts', async () => {
+test('registro real: 11 apps, campos obrigatórios, portas sem conflito, npm install sem scripts', async () => {
   const reg = JSON.parse(readFileSync(new URL('../data/apps_externas.json', import.meta.url), 'utf8'));
-  assert.deepEqual(reg.apps.map((a) => a.id).sort(), ['minimax-cli', 'moneyprinter', 'open-generative-ai', 'open-higgsfield-ai', 'open-notebook']);
+  assert.deepEqual(reg.apps.map((a) => a.id).sort(), ['awesome-ai-hacking-agents', 'awesome-cli-coding-agents', 'fooocus', 'halofy', 'minimax-cli', 'moneyprinter', 'open-generative-ai', 'open-higgsfield-ai', 'open-notebook', 'openhands', 'public-apis']);
   const portas = [];
   for (const a of reg.apps) {
     assert.ok(a.nome && a.tipo && a.caminho && a.custo && Array.isArray(a.requer), a.id);
@@ -100,7 +100,7 @@ test('registro real: 5 apps, campos obrigatórios, portas sem conflito, npm inst
 test('listar (real): estrutura e bloqueios coerentes com o PC (sem iniciar nada)', { timeout: 60000 }, async () => {
   const l = await listarApps();
   const por = Object.fromEntries(l.map((a) => [a.id, a]));
-  assert.equal(l.length, 5);
+  assert.equal(l.length, 11);
   assert.ok(por['open-notebook'].bloqueio_principal === null || /docker/i.test(por['open-notebook'].bloqueio_principal), 'sem Docker o Open Notebook deve estar bloqueado por Docker');
   assert.equal(typeof por.moneyprinter.presente, 'boolean');
   assert.equal(por['minimax-cli'].custo.startsWith('PAGO'), true);

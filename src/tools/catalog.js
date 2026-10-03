@@ -136,6 +136,7 @@ export function getToolRisk(toolName, args = {}) {
     if (['iniciar', 'parar'].includes(args.action)) return 'sensitive';
     return 'safe';
   }
+  if (toolName === 'imagem_local') return args.action === 'gerar' ? 'sensitive' : 'safe'; // usa GPU/CPU por minutos e grava arquivos
   if (toolName === 'video_ia') return args.action === 'gerar' ? 'dangerous' : 'safe'; // gasta dinheiro (créditos fal.ai/OpenRouter)
   if (toolName === 'moneyprinter') return ['gerar', 'cancelar'].includes(args.action) ? 'sensitive' : 'safe';
   if (toolName === 'minimax_cli') return args.action === 'executar' && args.comando !== 'quota' ? 'sensitive' : 'safe'; // gasta o plano pago

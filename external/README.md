@@ -12,6 +12,12 @@ git clone --depth 1 https://github.com/Autom8AI/Open-Higgsfield-AI open-higgsfie
 git clone --depth 1 https://github.com/lfnovo/open-notebook open-notebook
 git clone --depth 1 https://github.com/MiniMax-AI/cli minimax-cli
 git clone --depth 1 https://github.com/tashfeenahmed/freellmapi freellmapi
+git clone --depth 1 https://github.com/lllyasviel/Fooocus fooocus
+git clone --depth 1 https://github.com/OpenHands/OpenHands openhands
+git clone --depth 1 https://github.com/public-apis/public-apis public-apis
+git clone --depth 1 https://github.com/bradAGI/awesome-cli-coding-agents awesome-cli-coding-agents
+git clone --depth 1 https://github.com/EvanThomasLuke/Awesome-AI-Hacking-Agents awesome-ai-hacking-agents
+git clone --depth 1 https://github.com/halofyai/halofy halofy
 ```
 
 Depois use o próprio Samuel ("instala o open generative ai") ou `apps_externas action=instalar id=...` — a instalação exige aprovação e roda `npm install --ignore-scripts`.

@@ -32,6 +32,11 @@ const RULES = [
     tools: ['apps_externas', 'moneyprinter', 'minimax_cli'],
   },
   {
+    name: 'imagem por IA local (grátis, sem nuvem)',
+    re: /\b(gera\w*|cri\w+|faz\w*|desenh\w+|ger\w+)\b.{0,30}\b(imagem|imagens|foto|ilustra[cç][aã]o|arte)\b.{0,40}\b(ia|local|offline|gr[aá]tis)\b|\b(imagem|arte) (por|com|de) ia\b|\bz-?image\b|\bstable[- ]?diffusion\b/i,
+    tools: ['imagem_local', 'gerar_imagem'],
+  },
+  {
     name: 'vídeo generativo por IA (nuvem)',
     re: /\b(v[ií]deo|clipe)s?\b.{0,40}\b(com ia|por ia|de ia|generativ\w+|ia generativa)\b|\b(texto para v[ií]deo|text[- ]to[- ]video|fal\.?ai|openrouter.{0,20}v[ií]deo|veo ?3|sora|kling|seedance|wan ?2|ltx)\b/i,
     tools: ['video_ia', 'video_renderizar', 'moneyprinter'],
